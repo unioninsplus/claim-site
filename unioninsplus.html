@@ -810,6 +810,34 @@ function cgPeriod(block){
   return end >= start ? {start,end} : null;
 }
 
+function cgUniqueCoverageItems(block){
+  const uniqueItems = new Map();
+  (block.coverages || []).forEach(item => {
+    const originalName = String(item.name || "").trim();
+    const key = /^(?:강력범죄피해보상금|영문종합배상책임|영문영업배상책임)/.test(originalName)
+      ? cgCoverageTitle(item).replace(/\s+/g, "")
+      : originalName
+      .replace(/\s+/g, "")
+      .replace(/\(.*?\)/g, "")
+      .replace(/후유장해/g, "후유")
+      .replace(/대중교통상해부상치료비/g, "대중교통부상치료비");
+    if(!key) return;
+    const saved = uniqueItems.get(key);
+    if(!saved){
+      uniqueItems.set(key, item);
+      return;
+    }
+    // 최종_시트연결완료와 동일하게 중복 담보의 더 자세한 설명을 보존합니다.
+    uniqueItems.set(key, {
+      ...saved,
+      name: String(item.name || "").length > String(saved.name || "").length ? item.name : saved.name,
+      detail: String(item.detail || "").length > String(saved.detail || "").length ? item.detail : saved.detail,
+      amount: String(saved.amount || "").trim() || String(item.amount || "").trim()
+    });
+  });
+  return Array.from(uniqueItems.values());
+}
+
 function cgFindContracts(accidentDate, sido, g){
   const found = [];
   const seen = new Set();
@@ -843,7 +871,31 @@ function cgSidoChanged(){
 }
 
 // 구비서류는 서버의 docs 폴더에 있는 실제 파일명으로 연결합니다.
-function cgCoverageDocuments(item){
+// 2026-11-19: 선택한 계약의 가입 담보만으로 화상 구비서류를 구분합니다.
+// 2026-11-19: 공통 의료비 안내문은 사고 종류를 괄호 안에 표시합니다.
+function medicalCoverageGuideFile112(item){
+  const name=String(item&&item.name||'').replace(/\s+/g,'');
+  const detail=String(item&&item.detail||'').replace(/\s+/g,'');
+  if(/사망|장례|후유장해|후유장애|진단금|진단비|진단위로금/.test(name))return '';
+  if(/화상수술치료비/.test(name))return '상해의료비(화상수술치료비).pdf';
+  if(/개물림/.test(name)&&/치료비/.test(name))return '상해의료비(개물림사고치료비).pdf';
+  const medical=/의료비|치료비/.test(name)||(/피해$/.test(name)&&/의료비|치료비/.test(detail));
+  if(medical&&/야생동물/.test(name))return '상해의료비(야생동물피해의료비).pdf';
+  if(medical&&/들개|유기견/.test(name))return '상해의료비(들개·유기견피해의료비).pdf';
+  if(/익수/.test(name)&&/상해의료비/.test(name))return '상해의료비(익수사고의료비).pdf';
+  return '';
+}
+
+function burnCoverageGuideFile109(item, coverages){
+  const norm=x=>String(x&&x.name||'').replace(/\s+/g,'');
+  const name=norm(item),names=(Array.isArray(coverages)?coverages:[]).map(norm);
+  if(!/화상수술(?:치료)?비/.test(name))return '';
+  const both=names.some(n=>/화상수술비/.test(n))&&names.some(n=>/화상수술치료비/.test(n));
+  if(both)return '화상수술비+화상수술치료비.pdf';
+  return /화상수술치료비/.test(name)?'상해의료비(화상수술치료비).pdf':'화상수술비.pdf';
+}
+
+function cgCoverageDocuments(item, coverages){
   const originalName = String(item.name || '');
   const name = cgCoverageTitle(item).replace(/\s+/g, '');
   // 전체 연령을 나누어 기재한 부호 제목은 가입 연령 제한으로 해석하지 않습니다.
@@ -856,7 +908,7 @@ function cgCoverageDocuments(item){
   const add = (file, label) => result.files.push({file, label:label || file.replace(/\.pdf$/, '')});
   const death = file => {add(file);add('위임장.pdf', '위임장 (상속인 대표 수령 시)');};
   if(/급성감염병.*사망/.test(name)) death('급성감염병사망.pdf');
-  else if(/장례/.test(name)) death('사망-장례비용.pdf');
+  else if(/장례/.test(name) || originalName.replace(/\s+/g, '') === '익사사고사망비용(장례비지원)') death('사망-장례비용.pdf');
   else if(/사망/.test(name) || name === '자연재해') death('사망.pdf');
   else if(/자연재해.*후유/.test(name)) add('자연재해 후유장해.pdf');
   else if(/후유(?:장해|장애)?/.test(name) && !/후유증/.test(name)) add('후유장해.pdf');
@@ -866,7 +918,7 @@ function cgCoverageDocuments(item){
   else if(/자전거.*진단/.test(name)) add('자전거상해 진단위로금.pdf');
   else if(/개물림|부딪힘/.test(name)){
     if(/진단/.test(name)) add('개물림 부딪힘 진단비.pdf');
-    else if(/비응급|치료비/.test(name)) add('개물림 사고(응급&비응급) 치료비.pdf');
+    else if(/비응급|치료비/.test(name)) add(medicalCoverageGuideFile112(item) || '개물림 사고(응급&비응급) 치료비.pdf');
     else if(/응급실/.test(name)) add('개물림응급실내원진료비.pdf');
   }
   else if(/독액성.*응급/.test(name)) add('독액성동물 응급실내원진료비.pdf');
@@ -881,7 +933,7 @@ function cgCoverageDocuments(item){
   else if(/강력범죄/.test(name)) add('강력범죄피해보상금.pdf');
   else if(/전동보조기기/.test(name)) add('전동보조기기(전동휠체어,의료용스쿠터사고) 부상치료비.pdf');
   else if(/스쿨존|실버존|어린이보행|대중교통.*부상/.test(name)) add('스쿨존 실버존 어린이보행중 대중교통)부상치료비.pdf');
-  else if(/화상수술/.test(name)) add(/수술치료/.test(name) ? '화상수술비+화상수술치료비.pdf':'화상수술비.pdf');
+  else if(/화상수술/.test(name)) add(burnCoverageGuideFile109(item, coverages));
   else if(/온열|한랭/.test(name) && /진단/.test(name)) add(/한랭/.test(name)?'온열+한랭질환 진단비.pdf':'온열질환 진단비.pdf');
   else if(/의료사고/.test(name)) add('의료사고법률비용.pdf');
   else if(/의사상자/.test(name)){add('의사자 보상금.pdf');add('의상자 보상금.pdf');}
@@ -889,11 +941,17 @@ function cgCoverageDocuments(item){
   else if(/의상자/.test(name)) add('의상자 보상금.pdf');
   else if(/재난.*(?:지원|비용)/.test(name)) add('재난비용지원.pdf');
   else if(/어린이.*수술/.test(name) && /12세이하/.test(text)) add('어린이(상해수술비)12세이하.pdf');
-  else if(/상해의료비/.test(name)){
+  else if(medicalCoverageGuideFile112(item) || /상해의료비/.test(name) ||
+    /(?:들개|유기견|야생동물)(?:피해)?(?:의료비|치료비)$/.test(name) ||
+    (/(?:들개|유기견|야생동물)피해$/.test(name) && /의료비|치료비/.test(detail))){
+    // 사고 원인이 달라도 의료비 구비서류는 공통입니다. 원인은 진료기록지 등으로 확인합니다.
     const excluded = /실손.*(?:가입자.*(?:제외|불가)|보험금지급제한)|(?:제한사항|보상하지).*실손/.test(text);
     if(/진단/.test(name) && excluded) add('상해의료비+상해진단위로금.pdf');
-    else add(excluded ? '상해의료비(실손가입자제외).pdf':'상해의료비.pdf');
-    if(/장례/.test(detail)){death('사망-장례비용.pdf');}
+    else {
+      const specific=medicalCoverageGuideFile112(item);
+      add(specific || (excluded ? '상해의료비(실손가입자제외).pdf':'상해의료비.pdf'), specific ? specific.replace(/\.pdf$/, '') : '상해의료비');
+    }
+    // 의료비 담보의 설명에 다른 급부가 언급돼도 그 급부의 서류를 추가하지 않습니다.
   }
   else if(/상해(?:사고)?진단/.test(name) && !/재난|폭발|화재|붕괴/.test(name)){
     const ages = [...new Set(text.match(/\d+세(?:이하|미만|이상|초과)/g) || [])].sort();
@@ -908,45 +966,17 @@ function cgCoverageDocuments(item){
       '15세이하|60세이상':'상해사고진단금(15세이하, 60세 이상만 적용).pdf',
       '65세이상':'상해사고진단금(65세 이상 적용).pdf'
     };
-    if(/취약계층|기초수급|차상위/.test(text)) result.note='연령·대상자별 조건이 있어 구비서류를 상담으로 확인해 주세요.';
+    if(/취약계층|기초수급|차상위/.test(text)) {
+      // 연령·대상자 조건과 별개로 동일한 공통 구비서류 안내문을 연결합니다.
+      add('상해사고진단금.pdf');
+    }
     else if(byAge[key]) add(byAge[key]);
     else if(!ages.length) add('상해사고진단금.pdf');
-    else result.note='등록된 연령 조건과 일치하는 구비서류 안내문을 상담으로 확인해 주세요.';
+    else add('상해사고진단금.pdf'); // 연령별 전용 양식이 없어도 공통 구비서류는 동일합니다.
   }
+  result.files.forEach(doc=>{if(doc.file==='화상수술비+화상수술치료비.pdf')doc.label='화상수술비 + 상해의료비(화상수술치료비)';});
   if(!result.files.length && !result.note) result.note='이 담보의 구비서류는 카카오상담 또는 1522-3556으로 확인해 주세요.';
   return result;
-}
-
-function cgAppendCoverageDocuments(desc, item){
-  const info = cgCoverageDocuments(item);
-  const panel = document.createElement('div');
-  panel.className = 'cg-documents';
-  panel.style.cssText = 'margin-top:18px;padding:18px;border:1px solid #d6d2cd;border-left:4px solid #67635e;border-radius:12px;background:#efede9;box-shadow:0 2px 6px rgba(45,42,38,.06);white-space:normal;';
-  const title = document.createElement('strong');
-  title.textContent = '구비서류 안내문';
-  title.style.cssText = 'display:block;margin-bottom:12px;color:#373532;font-size:17px;';
-  panel.appendChild(title);
-  info.files.forEach(doc => {
-    const link = document.createElement('a');
-    link.href = './docs/' + encodeURIComponent(doc.file);
-    link.target = '_blank'; link.rel = 'noopener noreferrer';
-    link.textContent = doc.label + ' · 다운로드';
-    link.download = doc.file;
-    link.style.cssText = 'display:block;width:fit-content;max-width:100%;box-sizing:border-box;padding:12px 16px;margin:8px 0;border:1px solid #514e49;border-radius:9px;background:#514e49;color:#fff;font-weight:700;text-decoration:none;overflow-wrap:anywhere;box-shadow:0 2px 4px rgba(45,42,38,.12);';
-    const row=document.createElement('div');row.className='cg-doc-row';
-    const preview=document.createElement('a');preview.href=link.href;preview.target='_blank';preview.rel='noopener noreferrer';preview.className='cg-doc-preview';preview.textContent='PDF 보기';
-    row.append(link,preview);panel.appendChild(row);
-  });
-  const note = document.createElement('p');
-  note.style.cssText = 'margin:12px 0 0;font-size:14px;line-height:1.6;color:#595651;';
-  note.textContent = info.note || '조회된 담보의 연령·진단주수·보장조건을 함께 확인해 주세요.';
-  panel.appendChild(note);
-  if(!info.files.length){
-    const chat = document.createElement('a');
-    chat.href='https://pf.kakao.com/_exaHyn/chat';chat.target='_blank';chat.rel='noopener noreferrer';chat.textContent='카카오상담으로 구비서류 확인';
-    chat.style.cssText='display:inline-block;margin-top:9px;color:#594636;font-weight:700;';panel.appendChild(chat);
-  }
-  desc.appendChild(panel);
 }
 
 function cgSearch(selectedIndex){
@@ -989,34 +1019,10 @@ function cgSearch(selectedIndex){
   if(!selected) return;
   const {y,block} = selected;
 
-  const uniqueItems = new Map();
-  (block.coverages || []).forEach(item => {
-    const originalName = String(item.name || "").trim();
-    const key = /^(?:강력범죄피해보상금|영문종합배상책임|영문영업배상책임)/.test(originalName)
-      ? cgCoverageTitle(item).replace(/\s+/g, "")
-      : originalName
-      .replace(/\s+/g, "")
-      .replace(/\(.*?\)/g, "")
-      .replace(/후유장해/g, "후유")
-      .replace(/대중교통상해부상치료비/g, "대중교통부상치료비");
-    if(!key) return;
-    const saved = uniqueItems.get(key);
-    if(!saved){
-      uniqueItems.set(key, item);
-      return;
-    }
-    // 최종_시트연결완료와 동일하게 중복 담보의 더 자세한 설명을 보존합니다.
-    uniqueItems.set(key, {
-      ...saved,
-      name: String(item.name || "").length > String(saved.name || "").length ? item.name : saved.name,
-      detail: String(item.detail || "").length > String(saved.detail || "").length ? item.detail : saved.detail,
-      amount: String(saved.amount || "").trim() || String(item.amount || "").trim()
-    });
-  });
-  const items = Array.from(uniqueItems.values());
+  const items = cgUniqueCoverageItems(block);
 
   const period = `${selected.period.start} ~ ${selected.period.end}`;
-  sum.innerHTML = `<strong>${sido} ${g} / 사고일자: ${accidentDate}</strong> · 보험기간: ${period}<br>보험사: ${block.insurer || "-"} · 담보수: <strong>${items.length}개</strong>`;
+  sum.innerHTML = `<strong>${sido} ${g} / 사고일자: ${accidentDate}</strong> · 보험기간: ${period}`;
 
   items.forEach(item => {
     const box = document.createElement("div");
@@ -1126,7 +1132,7 @@ function cgSearch(selectedIndex){
       desc.appendChild(japaneseBlock);
     }
 
-    cgAppendCoverageDocuments(desc, item);
+    cgAppendCoverageDocuments(desc, item, items);
 
     btn.append(labelWrap, arrow);
     btn.onclick = () => cgOpenCoverage(item,btn,desc);
@@ -1137,7 +1143,7 @@ function cgSearch(selectedIndex){
 }
 
 document.addEventListener("keydown", e => {
-  if(e.key === "Escape" && !document.getElementById("cgCoverageDialog")?.open) closeClaimGuide();
+  if(e.key === "Escape" && document.getElementById("cgOverlay")?.classList.contains("on") && !document.querySelector("dialog[open]")) closeClaimGuide();
 });
 
 
@@ -1189,53 +1195,53 @@ html, body { background: #fff; }
 .premium-steps>div{background:#fff}
 </style>
 <style id="homepage-readable-coverage-style">
-#cgCoverageDialog .coverage-expanded{padding:20px 22px 22px;background:#fffdf9;color:#26312d;}
-#cgCoverageDialog .coverage-expanded h4{font-size:15px;line-height:1.5;margin:0 0 9px;font-weight:750;color:#344c43;}
-#cgCoverageDialog .citizen-explanation p{font-size:15px;line-height:1.85;margin:0;word-break:keep-all;overflow-wrap:anywhere;}
-#cgCoverageDialog .citizen-explanation{padding:0 0 18px;}
-#cgCoverageDialog .citizen-conditions{padding:14px 16px;margin:0 0 20px;border-left:3px solid #af8861;background:#f4efe6;border-radius:0 8px 8px 0;}
-#cgCoverageDialog .citizen-conditions div,#cgCoverageDialog .citizen-original-conditions{white-space:pre-line;font-size:14px;line-height:1.8;overflow-wrap:anywhere;}
-#cgCoverageDialog .citizen-table-wrap{overflow-x:auto;border:1px solid #dce2dc;border-radius:9px;}
-#cgCoverageDialog .citizen-money-table{display:table!important;width:100%;border-collapse:collapse;margin:0;background:white;font-size:14px;table-layout:fixed;}
-#cgCoverageDialog .citizen-money-table th,#cgCoverageDialog .citizen-money-table td{padding:12px 11px;border:0;border-bottom:1px solid #e6e9e3;text-align:left;vertical-align:top;line-height:1.65;white-space:pre-line;overflow-wrap:anywhere;}
-#cgCoverageDialog .citizen-money-table thead th{background:#edf2ed;color:#314b3c;font-weight:700;}
-#cgCoverageDialog .citizen-money-table th:nth-child(1){width:27%;}
-#cgCoverageDialog .citizen-money-table th:nth-child(2){width:46%;}
-#cgCoverageDialog .citizen-money-table th:nth-child(3){width:27%;}
-#cgCoverageDialog .citizen-money-table .citizen-money{font-weight:750;color:#25533e;}
-#cgCoverageDialog .citizen-money-table .citizen-age th{background:#f5f1e9;color:#725438;width:auto;}
-#cgCoverageDialog .citizen-money-table .citizen-contract-note td{font-size:13px;background:#fafbf8;}
-#cgCoverageDialog .citizen-money-table tr:last-child>*{border-bottom:0;}
-#cgCoverageDialog .citizen-total{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:15px 17px;margin-top:18px;background:#eaf1e9;border-radius:9px;}
-#cgCoverageDialog .citizen-total span{font-size:14px;font-weight:650;color:#415b47;}
-#cgCoverageDialog .citizen-total strong{font-size:19px;line-height:1.5;color:#254732;white-space:pre-line;text-align:right;}
-#cgCoverageDialog .citizen-small-note{font-size:12px;line-height:1.65;color:#6b736b;margin:11px 0 0;}
-@media(max-width:600px){#cgCoverageDialog .coverage-expanded{padding:17px 13px;}#cgCoverageDialog .citizen-money-table th,#cgCoverageDialog .citizen-money-table td{padding:10px 7px;font-size:13px;}#cgCoverageDialog .citizen-total strong{font-size:17px;}}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .coverage-expanded{padding:20px 22px 22px;background:#fffdf9;color:#26312d;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .coverage-expanded h4{font-size:15px;line-height:1.5;margin:0 0 9px;font-weight:750;color:#344c43;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-explanation p{font-size:15px;line-height:1.85;margin:0;word-break:keep-all;overflow-wrap:anywhere;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-explanation{padding:0 0 18px;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-conditions{padding:14px 16px;margin:0 0 20px;border-left:3px solid #af8861;background:#f4efe6;border-radius:0 8px 8px 0;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-conditions div,:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-original-conditions{white-space:pre-line;font-size:14px;line-height:1.8;overflow-wrap:anywhere;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-table-wrap{overflow-x:auto;border:1px solid #dce2dc;border-radius:9px;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-money-table{display:table!important;width:100%;border-collapse:collapse;margin:0;background:white;font-size:14px;table-layout:fixed;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-money-table th,:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-money-table td{padding:12px 11px;border:0;border-bottom:1px solid #e6e9e3;text-align:left;vertical-align:top;line-height:1.65;white-space:pre-line;overflow-wrap:anywhere;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-money-table thead th{background:#edf2ed;color:#314b3c;font-weight:700;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-money-table th:nth-child(1){width:27%;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-money-table th:nth-child(2){width:46%;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-money-table th:nth-child(3){width:27%;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-money-table .citizen-money{font-weight:750;color:#25533e;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-money-table .citizen-age th{background:#f5f1e9;color:#725438;width:auto;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-money-table .citizen-contract-note td{font-size:13px;background:#fafbf8;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-money-table tr:last-child>*{border-bottom:0;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-total{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:15px 17px;margin-top:18px;background:#eaf1e9;border-radius:9px;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-total span{font-size:14px;font-weight:650;color:#415b47;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-total strong{font-size:19px;line-height:1.5;color:#254732;white-space:pre-line;text-align:right;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-small-note{font-size:12px;line-height:1.65;color:#6b736b;margin:11px 0 0;}
+@media(max-width:600px){:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .coverage-expanded{padding:17px 13px;}:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-money-table th,:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-money-table td{padding:10px 7px;font-size:13px;}:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-total strong{font-size:17px;}}
 
-#cgCoverageDialog .citizen-extra-info{display:block;background:#f4f1eb;}#cgCoverageDialog .citizen-extra-info strong{display:block;text-align:left;font-size:14px;line-height:1.8;font-weight:500;margin-top:8px;overflow-wrap:anywhere;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-extra-info{display:block;background:#f4f1eb;}:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-extra-info strong{display:block;text-align:left;font-size:14px;line-height:1.8;font-weight:500;margin-top:8px;overflow-wrap:anywhere;}
 
-#cgCoverageDialog .citizen-cgl-content{font-size:14px;line-height:1.8;color:#4c534f;}
-#cgCoverageDialog .citizen-cgl-key{white-space:normal;padding:12px 15px;margin:10px 0;background:#edf3eb;border-left:4px solid #416646;border-radius:0 7px 7px 0;}
-#cgCoverageDialog .citizen-cgl-label{display:block;font-size:15px;font-weight:800;line-height:1.6;color:#284a30;}
-#cgCoverageDialog .citizen-cgl-label span{font-size:17px;margin-right:5px;}
-#cgCoverageDialog .citizen-cgl-value{white-space:pre-line;font-size:16px;font-weight:750;line-height:1.8;color:#253b2b;margin-top:3px;}
-#cgCoverageDialog .citizen-cgl-total{background:#f4f1eb;border-left-color:#9a8567;}
-#cgCoverageDialog .citizen-cgl-total .citizen-cgl-label,#cgCoverageDialog .citizen-cgl-total .citizen-cgl-value{color:#65553d;font-size:14px;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-cgl-content{font-size:14px;line-height:1.8;color:#4c534f;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-cgl-key{white-space:normal;padding:12px 15px;margin:10px 0;background:#edf3eb;border-left:4px solid #416646;border-radius:0 7px 7px 0;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-cgl-label{display:block;font-size:15px;font-weight:800;line-height:1.6;color:#284a30;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-cgl-label span{font-size:17px;margin-right:5px;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-cgl-value{white-space:pre-line;font-size:16px;font-weight:750;line-height:1.8;color:#253b2b;margin-top:3px;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-cgl-total{background:#f4f1eb;border-left-color:#9a8567;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-cgl-total .citizen-cgl-label,:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-cgl-total .citizen-cgl-value{color:#65553d;font-size:14px;}
 
-#cgCoverageDialog .citizen-cgl-inline{font-weight:800;color:#284a30;}
-#cgCoverageDialog .citizen-policy-points{margin:-5px 0 18px;color:#4c5650;font-size:14px;line-height:1.8;}
-#cgCoverageDialog .citizen-policy-points p{margin:0 0 9px;word-break:keep-all;overflow-wrap:anywhere;}
-#cgCoverageDialog .citizen-crime-claims{margin:0 0 22px;}
-#cgCoverageDialog .citizen-crime-insurer{padding:15px 17px;margin-top:12px;border:1px solid #ded4c6;border-radius:9px;background:#faf7f1;}
-#cgCoverageDialog .citizen-crime-insurer h5{margin:0 0 12px;font-size:15px;line-height:1.5;color:#493c31;}
-#cgCoverageDialog .citizen-crime-insurer ul{margin:0;padding-left:20px;font-size:14px;line-height:1.8;}
-#cgCoverageDialog .citizen-crime-insurer li{padding-left:3px;margin:0 0 12px;word-break:keep-all;overflow-wrap:anywhere;}
-#cgCoverageDialog .citizen-crime-insurer li:last-child{margin-bottom:0;}
-#cgCoverageDialog .citizen-crime-insurer li strong{display:block;font-weight:750;color:#344c43;}
-#cgCoverageDialog .citizen-crime-insurer li span{display:block;}
-#cgCoverageDialog .citizen-age-target{display:flex;flex-wrap:wrap;gap:7px 16px;padding:12px 16px;margin:0 0 18px;background:#edf3eb;border-radius:8px;font-size:14px;line-height:1.7;color:#284a30;}
-#cgCoverageDialog .citizen-age-target strong{font-weight:750;}
-#cgCoverageDialog .citizen-age-target span{font-weight:650;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-cgl-inline{font-weight:800;color:#284a30;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-policy-points{margin:-5px 0 18px;color:#4c5650;font-size:14px;line-height:1.8;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-policy-points p{margin:0 0 9px;word-break:keep-all;overflow-wrap:anywhere;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-crime-claims{margin:0 0 22px;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-crime-insurer{padding:15px 17px;margin-top:12px;border:1px solid #ded4c6;border-radius:9px;background:#faf7f1;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-crime-insurer h5{margin:0 0 12px;font-size:15px;line-height:1.5;color:#493c31;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-crime-insurer ul{margin:0;padding-left:20px;font-size:14px;line-height:1.8;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-crime-insurer li{padding-left:3px;margin:0 0 12px;word-break:keep-all;overflow-wrap:anywhere;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-crime-insurer li:last-child{margin-bottom:0;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-crime-insurer li strong{display:block;font-weight:750;color:#344c43;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-crime-insurer li span{display:block;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-age-target{display:flex;flex-wrap:wrap;gap:7px 16px;padding:12px 16px;margin:0 0 18px;background:#edf3eb;border-radius:8px;font-size:14px;line-height:1.7;color:#284a30;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-age-target strong{font-weight:750;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-age-target span{font-weight:650;}
 #cgCoverageDialog .coverage-choice{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;min-width:0;border:1px solid #dacdbb;border-radius:12px;background:#fff;padding:15px 17px;color:#493c31;font:inherit;font-size:14px;font-weight:600;line-height:1.55;text-align:left;cursor:pointer;overflow-wrap:anywhere;}
 #cgCoverageDialog .coverage-choice:hover{background:#eee4d5;}
 #cgCoverageDialog .coverage-choice:focus-visible{outline:3px solid #9a7951;outline-offset:3px;}
@@ -1249,7 +1255,7 @@ html, body { background: #fff; }
 #cgCoverageDialog .coverage-dialog-close:focus-visible{outline:3px solid #9a7951;outline-offset:2px;}
 #cgCoverageDialog .coverage-dialog-scroll{min-height:0;overflow-y:auto;overscroll-behavior:contain;}
 #cgCoverageDialog .coverage-text{white-space:pre-line;}
-#cgCoverageDialog .citizen-money-table{min-width:0!important;}
+:is(#cgCoverageDialog,#accidentGuideDialog,#agCoverageDialog) .citizen-money-table{min-width:0!important;}
 @media(max-width:600px){#cgCoverageDialog{width:calc(100vw - 20px);max-height:calc(100dvh - 24px);border-radius:12px;}#cgCoverageDialog .coverage-dialog-header{padding:13px;gap:10px;}#cgCoverageDialog .coverage-dialog-header h3{font-size:16px;}}
 
 #cgCoverageDialog section{padding:0;margin:0;}
@@ -1585,7 +1591,7 @@ function cgCoverageView(){
   return window.UnionCoverageView;
 }
 function cgCoverageTitle(item){return cgCoverageView().title(item);}
-function cgCoverageHtml(item){return cgCoverageView().html(item);}
+function cgCoverageHtml(item){return cgReadableCoverageHtml(cgCoverageView().html(item));}
 
 function cgOpenCoverage(item,button,description){
   let dialog=document.getElementById('cgCoverageDialog');
@@ -1630,7 +1636,7 @@ function cgCloseCoverage(){
       <span class="premium-monogram" aria-hidden="true">U</span>
       <span class="brand-text"><strong>유니온인스플러스</strong><span>U N I O N &nbsp; I N S &nbsp; P L U S</span></span>
     </a>
-    <a class="header-contact" href="tel:15223556" aria-label="대표번호 1522-3556 전화 연결">☎ 1522-3556</a>
+    <a class="header-contact" href="tel:15223556" aria-label="대표번호 1522-3556 전화 연결">☎ 1522-3556 <span id="headerSupportLanguage" data-ag-managed hidden></span></a>
     <div class="language-switch" aria-label="Language selection">
       <button id="langKo" type="button" class="active" onclick="setSiteLanguage('ko')">한국어</button>
       <button id="langEn" type="button" onclick="setSiteLanguage('en')">EN</button>
@@ -1647,6 +1653,7 @@ function cgCloseCoverage(){
     </nav>
   </div>
 </header>
+<div id="supportLanguageNotice" class="container support-language-notice" data-ag-managed hidden></div>
 <main id="top">
 <section class="hero premium-hero">
   <div class="container premium-hero-grid">
@@ -1663,7 +1670,7 @@ function cgCloseCoverage(){
 <section class="premium-actions" aria-label="주요 서비스 바로가기">
   <div class="container premium-actions-grid">
     <a href="#" onclick="openClaimGuide(); return false;" class="premium-action"><span class="premium-action-icon">⌕</span><span><strong>가입 · 보장내용 조회</strong><small>우리 지자체의 시민안전보험을 확인하세요.</small></span><b aria-hidden="true">⟶</b></a>
-    <button type="button" id="claimUploadOpen" class="premium-action"><span class="premium-action-icon">▤</span><span><strong>보험금 청구서류 보내기</strong><small>보험금 청구 서류를 간편하게 접수하세요.</small></span><b aria-hidden="true">⟶</b></button>
+    <button type="button" id="claimUploadOpen" class="premium-action" data-ag-launch data-ag-managed aria-haspopup="dialog" aria-controls="accidentGuideDialog"><span class="premium-action-icon">▤</span><span><strong>청구서류 준비</strong><small>보험금청구서와 필요한 구비서류를 준비합니다.</small></span><b aria-hidden="true">⟶</b></button>
     <a href="https://pf.kakao.com/_exaHyn/chat" target="_blank" rel="noopener noreferrer" class="premium-action"><span class="premium-action-icon">☏</span><span><strong>카카오톡 상담</strong><small>궁금한 점을 빠르게 상담받으세요.</small></span><b aria-hidden="true">⟶</b></a>
   </div>
 </section>
@@ -1674,7 +1681,7 @@ function cgCloseCoverage(){
       <div><span>01</span><i>⌕</i><strong>지자체 조회</strong><p>사고일자를 기준으로 가입 지자체를 확인합니다.</p></div>
       <div><span>02</span><i>▤</i><strong>보장내용 확인</strong><p>가입 담보와 보장내용을 확인합니다.</p></div>
       <div><span>03</span><i>▱</i><strong>청구서류 준비</strong><p>보험금청구서와 필요한 구비서류를 준비합니다.</p></div>
-      <div><span>04</span><i>➤</i><strong>서류 접수</strong><p>준비한 서류를 등록하여 보험금 청구를 진행합니다.</p></div>
+      <div><span>04</span><i>➤</i><strong>서류 접수</strong><p>준비한 서류를 이메일 또는 팩스로 제출합니다.</p></div>
     </div>
     <p class="premium-guide-note">※ 실제 보험금 지급 여부는 가입 담보, 약관 및 보장조건에 따라 달라질 수 있습니다.</p>
   </div>
@@ -1747,7 +1754,7 @@ function cgCloseCoverage(){
 <section id="faq" aria-labelledby="faq-title">
 <div class="container"><h2 class="section-title" id="faq-title">자주 묻는 질문</h2>
 <p class="section-sub">조회부터 서류 접수까지, 궁금한 내용을 눌러 확인해 주세요.</p>
-<div class="faq-list"><div class="faq-item"><button type="button" class="faq-question" aria-haspopup="dialog" aria-controls="faqDialog"><span class="faq-number" aria-hidden="true">01</span><span class="faq-question-text">시민안전보험은 어떻게 가입하나요?</span></button><template><div class="faq-answer"><p><strong style="font-weight:800;color:#0f172a;">가입을 위해 주민등록번호를 제출하거나 별도로 신청하실 필요가 없습니다.</strong><br>시민안전보험은 지자체가 보험료를 부담하여 주민 전체를 대상으로 가입하는 복지 성격의 보험입니다. 해당 지자체가 시민안전보험에 가입했다면, 그 지역에 주민등록을 둔 주민은 별도 신청 없이 자동으로 가입 대상이 됩니다. 개인이 보험료를 내실 필요도 없습니다.<br><br><strong>다만, 보험금을 청구할 때에는 본인 확인과 사고 당시 주소지 확인을 위한 서류가 필요합니다.</strong><br><br><strong>사고 발생 당시 주민등록상 주소지와 해당 지자체의 보험기간이 기준입니다.</strong> 보험기간 중 발생한 사고가 해당 지자체의 가입 담보와 보장조건에 해당하면 보험금을 청구하실 수 있습니다. 보험기간과 보장내용은 지자체별·연도별로 다르므로 사고일자를 기준으로 조회해 주세요.</p><button type="button" onclick="openClaimGuide()">우리 지자체 가입내용 조회</button></div></template></div><div class="faq-item"><button type="button" class="faq-question" aria-haspopup="dialog" aria-controls="faqDialog"><span class="faq-number" aria-hidden="true">02</span><span class="faq-question-text">우리 지자체의 가입내용은 어디서 확인하나요?</span></button><template><div class="faq-answer"><p>「시민안전보험 조회 · 청구 안내」에서 사고일자를 입력하고 시도·시군구를 선택해 조회해 주세요. 조회된 담보명을 누르면 보장내용을 확인할 수 있습니다.</p><button type="button" onclick="openClaimGuide()">가입내용 조회</button></div></template></div><div class="faq-item"><button type="button" class="faq-question" aria-haspopup="dialog" aria-controls="faqDialog"><span class="faq-number" aria-hidden="true">03</span><span class="faq-question-text">우리 지자체가 조회되지 않으면 어떻게 하나요?</span></button><template><div class="faq-answer"><p>본 서비스는 현재 계약 및 운영 중인 지자체만 조회됩니다. 조회되지 않더라도 미가입을 뜻하지는 않습니다. 접수처가 다를 수 있으므로 해당 지자체로 문의해 주세요.</p></div></template></div><div class="faq-item"><button type="button" class="faq-question" aria-haspopup="dialog" aria-controls="faqDialog"><span class="faq-number" aria-hidden="true">04</span><span class="faq-question-text">보험금청구서와 구비서류는 어디서 받나요?</span></button><template><div class="faq-answer"><p>조회 · 청구 안내 화면에서 가입 담보와 보장내용을 확인한 뒤, 「보험금청구서 다운로드」와 「구비서류 안내문 다운로드」를 이용해 주세요.</p><button type="button" onclick="openClaimGuide()">청구서·구비서류 안내</button></div></template></div><div class="faq-item"><button type="button" class="faq-question" aria-haspopup="dialog" aria-controls="faqDialog"><span class="faq-number" aria-hidden="true">05</span><span class="faq-question-text">홈페이지에서 서류를 보낼 수 있나요?</span></button><template><div class="faq-answer"><p>「보험금 청구서류 보내기」에서 사고를 당하신 분 성명, 연락처, 사고 당시 주민등록상 주소지를 입력하고 보험금청구서와 구비서류를 첨부해 보내실 수 있습니다. 전송 완료 안내가 나올 때까지 기다려 주세요.</p><button type="button" onclick="document.getElementById('claimUploadOpen').click()">보험금 청구서류 보내기</button></div></template></div><div class="faq-item"><button type="button" class="faq-question" aria-haspopup="dialog" aria-controls="faqDialog"><span class="faq-number" aria-hidden="true">06</span><span class="faq-question-text">어떤 파일을 몇 개까지 첨부할 수 있나요?</span></button><template><div class="faq-answer"><p>사진, PDF, 한글, 워드, 엑셀 등 파일 종류에 제한 없이 선택할 수 있습니다. 최대 10개, 합계 20MB까지 첨부 가능합니다. 수신 메일의 보안 정책에 따라 일부 파일은 차단될 수 있습니다.</p></div></template></div><div class="faq-item"><button type="button" class="faq-question" aria-haspopup="dialog" aria-controls="faqDialog"><span class="faq-number" aria-hidden="true">07</span><span class="faq-question-text">팩스나 이메일로도 접수할 수 있나요?</span></button><template><div class="faq-answer"><p><strong style="font-weight:800;color:#0f172a;">팩스 0507-774-0662</strong> 또는 <strong style="font-weight:800;color:#0f172a;">이메일 simin@siminins.co.kr</strong>로 보험금청구서와 구비서류를 보내실 수 있습니다.</p></div></template></div><div class="faq-item"><button type="button" class="faq-question" aria-haspopup="dialog" aria-controls="faqDialog"><span class="faq-number" aria-hidden="true">08</span><span class="faq-question-text">제 사고가 청구 대상인지 궁금해요.</span></button><template><div class="faq-answer"><p>먼저 사고일자 기준으로 조회한 해당 지자체의 가입 담보 및 보장내용과 사고내용을 비교해 주세요. 확인이 어려우면 카카오상담 또는 <strong style="font-weight:800;color:#0f172a;">대표번호 1522-3556</strong>으로 문의해 주세요. 실제 보험금 지급 여부는 가입 담보, 약관 및 보장조건에 따라 달라질 수 있습니다.</p><a href="https://pf.kakao.com/_exaHyn/chat" target="_blank" rel="noopener noreferrer">카카오상담</a></div></template></div><div class="faq-item"><button type="button" class="faq-question" aria-haspopup="dialog" aria-controls="faqDialog"><span class="faq-number" aria-hidden="true">09</span><span class="faq-question-text">보낸 서류가 잘 도착했는지 확인 전화를 해야 하나요?</span></button><template><div class="faq-answer"><p><strong>별도로 도착 확인 전화를 하지 않으셔도 됩니다.</strong><br>팩스·이메일·홈페이지로 보내신 서류는 담당자가 확인하여 접수 등록한 뒤, 신청서에 기재하신 휴대폰 번호로 접수 완료 문자를 보내드립니다. 미비서류가 있는 경우에는 필요한 서류를 안내하는 문자도 보내드립니다.<br><br><strong>서류를 보내신 뒤 1~2일이 지나도 문자를 받지 못하신 경우에만 대표번호 1522-3556으로 문의해 주세요.</strong><br>팩스 전송 오류 등으로 서류가 도착하지 않았을 수 있으므로, 이때 수신 여부를 확인해 드립니다.</p></div></template></div></div></div></section>
+<div class="faq-list"><div class="faq-item"><button type="button" class="faq-question" aria-haspopup="dialog" aria-controls="faqDialog"><span class="faq-number" aria-hidden="true">01</span><span class="faq-question-text">시민안전보험은 어떻게 가입하나요?</span></button><template><div class="faq-answer"><p><strong style="font-weight:800;color:#0f172a;">가입을 위해 주민등록번호를 제출하거나 별도로 신청하실 필요가 없습니다.</strong><br>시민안전보험은 지자체가 보험료를 부담하여 주민 전체를 대상으로 가입하는 복지 성격의 보험입니다. 해당 지자체가 시민안전보험에 가입했다면, 그 지역에 주민등록을 둔 주민은 별도 신청 없이 자동으로 가입 대상이 됩니다. 개인이 보험료를 내실 필요도 없습니다.<br><br><strong>다만, 보험금을 청구할 때에는 본인 확인과 사고 당시 주소지 확인을 위한 서류가 필요합니다.</strong><br><br><strong>사고 발생 당시 주민등록상 주소지와 해당 지자체의 보험기간이 기준입니다.</strong> 보험기간 중 발생한 사고가 해당 지자체의 가입 담보와 보장조건에 해당하면 보험금을 청구하실 수 있습니다. 보험기간과 보장내용은 지자체별·연도별로 다르므로 사고일자를 기준으로 조회해 주세요.</p><button type="button" onclick="openClaimGuide()">우리 지자체 가입내용 조회</button></div></template></div><div class="faq-item"><button type="button" class="faq-question" aria-haspopup="dialog" aria-controls="faqDialog"><span class="faq-number" aria-hidden="true">02</span><span class="faq-question-text">우리 지자체의 가입내용은 어디서 확인하나요?</span></button><template><div class="faq-answer"><p>「시민안전보험 조회 · 청구 안내」에서 사고일자를 입력하고 시도·시군구를 선택해 조회해 주세요. 조회된 담보명을 누르면 보장내용을 확인할 수 있습니다.</p><button type="button" onclick="openClaimGuide()">가입내용 조회</button></div></template></div><div class="faq-item"><button type="button" class="faq-question" aria-haspopup="dialog" aria-controls="faqDialog"><span class="faq-number" aria-hidden="true">03</span><span class="faq-question-text">우리 지자체가 조회되지 않으면 어떻게 하나요?</span></button><template><div class="faq-answer"><p>본 서비스는 현재 계약 및 운영 중인 지자체만 조회됩니다. 조회되지 않더라도 미가입을 뜻하지는 않습니다. 접수처가 다를 수 있으므로 해당 지자체로 문의해 주세요.</p></div></template></div><div class="faq-item"><button type="button" class="faq-question" aria-haspopup="dialog" aria-controls="faqDialog"><span class="faq-number" aria-hidden="true">04</span><span class="faq-question-text">보험금청구서와 구비서류는 어디서 받나요?</span></button><template><div class="faq-answer"><p>조회 · 청구 안내 화면에서 가입 담보와 보장내용을 확인한 뒤, 「보험금청구서 다운로드」와 「구비서류 안내문 다운로드」를 이용해 주세요.</p><button type="button" onclick="openClaimGuide()">청구서·구비서류 안내</button></div></template></div><div class="faq-item"><button type="button" class="faq-question" aria-haspopup="dialog" aria-controls="faqDialog"><span class="faq-number" aria-hidden="true">05</span><span class="faq-question-text">보험금 청구서류는 어떻게 준비하나요?</span></button><template><div class="faq-answer"><p>「청구서류 준비」에서 담보 조회·조건 확인, 청구서 작성, 구비서류 준비, 제출 순서를 확인하실 수 있습니다.</p><button type="button" onclick="openAccidentGuide(event)">청구서류 준비</button></div></template></div><div class="faq-item"><button type="button" class="faq-question" aria-haspopup="dialog" aria-controls="faqDialog"><span class="faq-number" aria-hidden="true">06</span><span class="faq-question-text">서류를 제출하기 전에 무엇을 확인하나요?</span></button><template><div class="faq-answer"><p>사고자와 청구자 정보, 사고일자, 계좌정보를 확인하고 청구서·동의서의 필요한 체크와 서명을 빠짐없이 작성해 주세요. 해당 담보의 구비서류를 준비한 뒤 이메일 또는 팩스로 제출해 주세요.</p></div></template></div><div class="faq-item"><button type="button" class="faq-question" aria-haspopup="dialog" aria-controls="faqDialog"><span class="faq-number" aria-hidden="true">07</span><span class="faq-question-text">팩스나 이메일로도 접수할 수 있나요?</span></button><template><div class="faq-answer"><p><strong style="font-weight:800;color:#0f172a;">팩스 0507-774-0662</strong> 또는 <strong style="font-weight:800;color:#0f172a;">이메일 simin@siminins.co.kr</strong>로 보험금청구서와 구비서류를 보내실 수 있습니다.</p></div></template></div><div class="faq-item"><button type="button" class="faq-question" aria-haspopup="dialog" aria-controls="faqDialog"><span class="faq-number" aria-hidden="true">08</span><span class="faq-question-text">제 사고가 청구 대상인지 궁금해요.</span></button><template><div class="faq-answer"><p>먼저 사고일자 기준으로 조회한 해당 지자체의 가입 담보 및 보장내용과 사고내용을 비교해 주세요. 확인이 어려우면 카카오상담 또는 <strong style="font-weight:800;color:#0f172a;">대표번호 1522-3556</strong>으로 문의해 주세요. 실제 보험금 지급 여부는 가입 담보, 약관 및 보장조건에 따라 달라질 수 있습니다.</p><a href="https://pf.kakao.com/_exaHyn/chat" target="_blank" rel="noopener noreferrer">카카오상담</a></div></template></div><div class="faq-item"><button type="button" class="faq-question" aria-haspopup="dialog" aria-controls="faqDialog"><span class="faq-number" aria-hidden="true">09</span><span class="faq-question-text">보낸 서류가 잘 도착했는지 확인 전화를 해야 하나요?</span></button><template><div class="faq-answer"><p><strong>별도로 도착 확인 전화를 하지 않으셔도 됩니다.</strong><br>팩스·이메일로 보내신 서류는 담당자가 확인하여 접수 등록한 뒤, 신청서에 기재하신 휴대폰 번호로 접수 완료 문자를 보내드립니다. 미비서류가 있는 경우에는 필요한 서류를 안내하는 문자도 보내드립니다.<br><br><strong>서류를 보내신 뒤 1~2일이 지나도 문자를 받지 못하신 경우에만 대표번호 1522-3556으로 문의해 주세요.</strong><br>팩스 전송 오류 등으로 서류가 도착하지 않았을 수 있으므로, 이때 수신 여부를 확인해 드립니다.</p></div></template></div></div></div></section>
 <div id="cgOverlay" class="cg-overlay">
   <div class="cg-modal">
     <div class="cg-head">
@@ -1801,7 +1808,7 @@ function cgCloseCoverage(){
 <div style="margin-top:14px; padding:18px; border:1px solid #dfd2c3; border-radius:14px; background:#fff;">
   <div style="font-size:18px; font-weight:900; color:#594636; margin-bottom:8px;">3. 구비서류 다운로드 안내</div>
   <div style="font-size:14px; color:#64594f; line-height:1.7; margin-bottom:14px;">
-    <strong style="font-weight:800;color:#40372f;">사고일자</strong>를 기준으로 해당 지자체의 가입 담보와 <strong style="font-weight:800;color:#40372f;">보장내용을 조회</strong>해 주세요. 사고에 해당하는 담보를 클릭하면 <strong style="font-weight:800;color:#40372f;">구비서류 안내문</strong>을 <strong style="font-weight:800;color:#40372f;">다운로드</strong>하실 수 있습니다.
+    사고일자를 기준으로 해당 지자체의 가입 담보와 보장내용을 조회해 주세요. 사고에 해당하는 담보를 클릭하면 구비서류 안내문을 다운로드하실 수 있습니다.
   </div>
 
 </div>
@@ -1819,18 +1826,14 @@ function cgCloseCoverage(){
     팩스 : <span style="font-size:18px; font-weight:700;">0507-774-0662</span><br>
     이메일 접수 : <span style="font-size:18px; font-weight:700;">simin@siminins.co.kr</span>
   </div>
-<div class="claim-upload-shortcut">
-<strong>📎 홈페이지에서 서류 보내기</strong>
-<p>보험금청구서와 구비서류를 사진이나 파일로 첨부해 보내실 수 있습니다.</p>
-<button type="button" onclick="closeClaimGuide(); document.getElementById('claimUploadOpen').click();">보험금 청구서류 보내기</button>
-</div>
+<div class="claim-upload-shortcut"><strong>청구서류 준비</strong><p>청구서 작성부터 구비서류 준비·제출까지 순서대로 확인하세요.</p><button type="button" onclick="closeClaimGuide(); openAccidentGuide(event);">청구서류 준비 안내</button></div>
 </div>
   <div style="margin-top:22px; padding-top:18px; border-top:1px solid #dfd2c3; font-size:14px; color:#534a42; line-height:1.9;">
     <strong>※ 시민안전보험 청구대상 여부가 궁금하신 경우</strong><br>
     <a href="https://pf.kakao.com/_exaHyn/chat" target="_blank" rel="noopener noreferrer" style="display:inline-block; margin-top:7px; padding:6px 12px; background:#fee500; color:#191919; border-radius:8px; font-weight:800; text-decoration:none;">카카오상담(클릭)</a>
     <span style="display:inline-block; margin-left:14px; font-size:17px; font-weight:800; color:#594636;"><span style="font-size:14px;">대표번호:</span> ☎ 1522-3556</span>
     <br>
-    <span style="display:inline-block; margin-top:7px;">통화량이 많아 전화 연결이 어려울 수 있으므로 카카오상담 또는 위에서 조회한 해당 지자체의 가입 담보 및 보장내용을 먼저 확인해 주시기 바랍니다.</span>
+    <span style="display:inline-block; margin-top:7px;">전화 연결이 어려우시면 카카오톡 상담을 이용해 주세요.</span>
   </div>
 </div>
 </div>
@@ -2116,7 +2119,7 @@ function cgCloseCoverage(){
     "보험금청구 서류접수":"Claim Submission", "팩스 :":"Fax:", "이메일 접수 :":"Email:",
     "※ 시민안전보험 청구대상 여부가 궁금하신 경우":"※ If you need help checking potential eligibility",
     "카카오상담(클릭)":"KakaoTalk Support (Click)", "대표번호:":"Main number:",
-    "통화량이 많아 전화 연결이 어려울 수 있으므로 카카오상담 또는 위에서 조회한 해당 지자체의 가입 담보 및 보장내용을 먼저 확인해 주시기 바랍니다.":"Phone lines may be busy. Please use KakaoTalk support or first review the municipality’s coverages and benefit details shown above.",
+    "전화 연결이 어려우시면 카카오톡 상담을 이용해 주세요.":"Phone lines may be busy. Please use KakaoTalk support or first review the municipality’s coverages and benefit details shown above.",
     "© 2026 UNIONINSPLUS. All Rights Reserved.":"© 2026 UNIONINSPLUS. All Rights Reserved.",
     "(주)유니온인스플러스 | 대표번호 1522-3556":"Union Ins Plus Co., Ltd. | Main number 1522-3556",
     "서울특별시 강동구 천호대로 176길 8 형도빌딩 2·3층 | 우편번호 05373":"2F–3F, Hyeongdo Building, 8, Cheonho-daero 176-gil, Gangdong-gu, Seoul 05373, Republic of Korea",
@@ -2169,7 +2172,7 @@ function cgCloseCoverage(){
     "보험금청구 서류접수":"理赔材料受理","팩스 :":"传真：","이메일 접수 :":"电子邮箱：",
     "※ 시민안전보험 청구대상 여부가 궁금하신 경우":"※ 如需咨询是否可能符合市民安全保险理赔条件",
     "카카오상담(클릭)":"KakaoTalk咨询（点击）","대표번호:":"客服电话：",
-    "통화량이 많아 전화 연결이 어려울 수 있으므로 카카오상담 또는 위에서 조회한 해당 지자체의 가입 담보 및 보장내용을 먼저 확인해 주시기 바랍니다.":"电话繁忙时可能难以接通，请使用KakaoTalk咨询，或先确认上方查询到的地方政府保障项目及内容。",
+    "전화 연결이 어려우시면 카카오톡 상담을 이용해 주세요.":"电话繁忙时可能难以接通，请使用KakaoTalk咨询，或先确认上方查询到的地方政府保障项目及内容。",
     
     "현재 입력내용과 일치하는 가입 담보가 확인되지 않습니다.":"未找到与当前输入内容相符的已登记保障项目。",
     };
@@ -2217,26 +2220,30 @@ function cgCloseCoverage(){
     "보험금청구 서류접수":"請求書類の受付","팩스 :":"FAX：","이메일 접수 :":"メール：",
     "※ 시민안전보험 청구대상 여부가 궁금하신 경우":"※ 市民安全保険の請求対象となるかご不明な場合",
     "카카오상담(클릭)":"KakaoTalk相談（クリック）","대표번호:":"代表番号：",
-    "통화량이 많아 전화 연결이 어려울 수 있으므로 카카오상담 또는 위에서 조회한 해당 지자체의 가입 담보 및 보장내용을 먼저 확인해 주시기 바랍니다.":"電話が混み合い、つながりにくい場合があります。KakaoTalk相談をご利用いただくか、上記で検索した自治体の補償内容を先にご確認ください。",
+    "전화 연결이 어려우시면 카카오톡 상담을 이용해 주세요.":"電話が混み合い、つながりにくい場合があります。KakaoTalk相談をご利用いただくか、上記で検索した自治体の補償内容を先にご確認ください。",
     
     "현재 입력내용과 일치하는 가입 담보가 확인되지 않습니다.":"入力内容に一致する登録補償は確認できませんでした。",
     };
 
-  Object.assign(exactEnglish,{"유니온인스플러스": "Union Ins Plus", "시민의 일상에 안심을,": "Peace of mind for everyday life,", "지자체의 내일에 신뢰를.": "Trust for communities tomorrow.", "지자체와 시민을 잇는 보험 전문 파트너": "Your insurance partner connecting communities and residents", "시민안전보험부터 보험금 청구까지,": "From citizen safety insurance to claims,", "필요한 순간에 함께합니다.": "Here when you need us.", "시민안전보험 조회 · 청구 안내": "Citizen Insurance · Coverage & Claims", "가입 · 보장내용 조회": "Check Coverage", "우리 지자체의 시민안전보험을 확인하세요.": "Check your municipality’s citizen safety insurance.", "보험금 청구서류 보내기": "Submit Claim Documents", "보험금 청구 서류를 간편하게 접수하세요.": "Submit your claim documents easily.", "카카오톡 상담": "KakaoTalk Support", "궁금한 점을 빠르게 상담받으세요.": "Get quick answers to your questions.", "보험금 청구,": "Making a claim?", "이렇게 진행하세요.": "Follow these steps.", "지자체 조회": "Find Your Municipality", "사고일자를 기준으로 가입 지자체를 확인합니다.": "Check municipal coverage as of the accident date.", "보장내용 확인": "Review Coverage", "가입 담보와 보장내용을 확인합니다.": "Review coverage, conditions and eligibility.", "청구서류 준비": "Prepare Documents", "보험금청구서와 필요한 구비서류를 준비합니다.": "Prepare the claim form and required documents.", "서류 접수": "Submit Documents", "준비한 서류를 등록하여 보험금 청구를 진행합니다.": "Upload your documents to submit a claim.", "※ 실제 보험금 지급 여부는 가입 담보, 약관 및 보장조건에 따라 달라질 수 있습니다.": "※ Payment depends on the insured coverage, policy terms and conditions."});
-  Object.assign(exactChinese,{"유니온인스플러스": "优联保险服务", "시민의 일상에 안심을,": "守护市民日常安心，", "지자체의 내일에 신뢰를.": "为地方政府的未来增添信赖。", "지자체와 시민을 잇는 보험 전문 파트너": "连接地方政府与市民的专业保险伙伴", "시민안전보험부터 보험금 청구까지,": "从市民安全保险到理赔申请，", "필요한 순간에 함께합니다.": "在您需要时与您同行。", "시민안전보험 조회 · 청구 안내": "市民安全保险查询与理赔指南", "가입 · 보장내용 조회": "查询参保与保障内容", "우리 지자체의 시민안전보험을 확인하세요.": "查看所在地方政府的市民安全保险。", "보험금 청구서류 보내기": "提交理赔材料", "보험금 청구 서류를 간편하게 접수하세요.": "便捷提交保险理赔材料。", "카카오톡 상담": "KakaoTalk咨询", "궁금한 점을 빠르게 상담받으세요.": "快速咨询您的疑问。", "보험금 청구,": "保险理赔，", "이렇게 진행하세요.": "请按以下步骤办理。", "지자체 조회": "查询地方政府", "사고일자를 기준으로 가입 지자체를 확인합니다.": "按事故日期确认地方政府的参保情况。", "보장내용 확인": "确认保障内容", "가입 담보와 보장내용을 확인합니다.": "确认已投保项目、保障条件及是否适用。", "청구서류 준비": "准备理赔材料", "보험금청구서와 필요한 구비서류를 준비합니다.": "准备保险金申请表及所需材料。", "서류 접수": "提交材料", "준비한 서류를 등록하여 보험금 청구를 진행합니다.": "上传准备好的材料，办理保险理赔申请。", "※ 실제 보험금 지급 여부는 가입 담보, 약관 및 보장조건에 따라 달라질 수 있습니다.": "※ 实际赔付与否取决于投保项目、保险条款及保障条件。"});
-  Object.assign(exactJapanese,{"유니온인스플러스": "ユニオンインスプラス", "시민의 일상에 안심을,": "市民の日常に安心を、", "지자체의 내일에 신뢰를.": "自治体の未来に信頼を。", "지자체와 시민을 잇는 보험 전문 파트너": "自治体と市民をつなぐ保険の専門パートナー", "시민안전보험부터 보험금 청구까지,": "市民安全保険から保険金請求まで、", "필요한 순간에 함께합니다.": "必要なときに寄り添います。", "시민안전보험 조회 · 청구 안내": "市民安全保険の照会・請求案内", "가입 · 보장내용 조회": "加入・補償内容の照会", "우리 지자체의 시민안전보험을 확인하세요.": "お住まいの自治体の市民安全保険をご確認ください。", "보험금 청구서류 보내기": "請求書類の提出", "보험금 청구 서류를 간편하게 접수하세요.": "保険金請求書類を簡単に提出できます。", "카카오톡 상담": "KakaoTalk相談", "궁금한 점을 빠르게 상담받으세요.": "ご不明な点はお気軽にご相談ください。", "보험금 청구,": "保険金の請求は、", "이렇게 진행하세요.": "以下の手順で進めてください。", "지자체 조회": "自治体を検索", "사고일자를 기준으로 가입 지자체를 확인합니다.": "事故日を基準に自治体の加入状況を確認します。", "보장내용 확인": "補償内容を確認", "가입 담보와 보장내용을 확인합니다.": "加入補償・補償条件と適用可否を確認します。", "청구서류 준비": "請求書類を準備", "보험금청구서와 필요한 구비서류를 준비합니다.": "保険金請求書と必要書類を準備します。", "서류 접수": "書類を提出", "준비한 서류를 등록하여 보험금 청구를 진행합니다.": "準備した書類を提出して保険金を請求します。", "※ 실제 보험금 지급 여부는 가입 담보, 약관 및 보장조건에 따라 달라질 수 있습니다.": "※ 実際の支払可否は加入補償・約款・補償条件により異なります。"});
-  Object.assign(exactEnglish,{"자주 묻는 질문": "Frequently asked questions", "조회부터 서류 접수까지, 궁금한 내용을 눌러 확인해 주세요.": "Select a question for help with checking coverage and submitting documents.", "시민안전보험은 어떻게 가입하나요?": "How do I enroll in citizen safety insurance?", "가입을 위해 주민등록번호를 제출하거나 별도로 신청하실 필요가 없습니다.": "You do not need to submit your resident registration number or apply separately to enroll.", "시민안전보험은 지자체가 보험료를 부담하여 주민 전체를 대상으로 가입하는 복지 성격의 보험입니다. 해당 지자체가 시민안전보험에 가입했다면, 그 지역에 주민등록을 둔 주민은 별도 신청 없이 자동으로 가입 대상이 됩니다. 개인이 보험료를 내실 필요도 없습니다.": "Citizen safety insurance is a community welfare insurance policy purchased and paid for by the local government for its residents. If your municipality has a policy, residents registered there are automatically included without a separate application. Residents do not pay the premium.", "다만, 보험금을 청구할 때에는 본인 확인과 사고 당시 주소지 확인을 위한 서류가 필요합니다.": "When making a claim, however, documents verifying your identity and registered address at the time of the accident are required.", "사고 발생 당시 주민등록상 주소지와 해당 지자체의 보험기간이 기준입니다.": "Your registered address at the time of the accident and the municipality’s policy period are the basis for checking coverage.", "보험기간 중 발생한 사고가 해당 지자체의 가입 담보와 보장조건에 해당하면 보험금을 청구하실 수 있습니다. 보험기간과 보장내용은 지자체별·연도별로 다르므로 사고일자를 기준으로 조회해 주세요.": "You may file a claim if the accident occurred within the policy period and meets the policy’s coverage conditions. Policy periods and coverage vary by municipality and year, so search using the accident date.", "우리 지자체 가입내용 조회": "Check my municipality’s coverage", "우리 지자체의 가입내용은 어디서 확인하나요?": "Where can I check my municipality’s coverage?", "「시민안전보험 조회 · 청구 안내」에서 사고일자를 입력하고 시도·시군구를 선택해 조회해 주세요. 조회된 담보명을 누르면 보장내용을 확인할 수 있습니다.": "Open “Citizen safety insurance — coverage and claims”, enter the accident date, select the province/city and municipality, and search. Select a coverage name to read its details.", "가입내용 조회": "Check coverage", "우리 지자체가 조회되지 않으면 어떻게 하나요?": "What if my municipality does not appear?", "본 서비스는 현재 계약 및 운영 중인 지자체만 조회됩니다. 조회되지 않더라도 미가입을 뜻하지는 않습니다. 접수처가 다를 수 있으므로 해당 지자체로 문의해 주세요.": "This service only lists municipalities whose contracts we currently administer. No result does not necessarily mean there is no insurance. The claims office may be different; contact your municipality.", "보험금청구서와 구비서류는 어디서 받나요?": "Where can I get the claim form and document checklist?", "조회 · 청구 안내 화면에서 가입 담보와 보장내용을 확인한 뒤, 「보험금청구서 다운로드」와 「구비서류 안내문 다운로드」를 이용해 주세요.": "Check the registered coverage in the coverage and claims window, then select “Download claim form” and “Download required documents guide”.", "청구서·구비서류 안내": "Claim form and document guide", "홈페이지에서 서류를 보낼 수 있나요?": "Can I send documents through this website?", "「보험금 청구서류 보내기」에서 사고를 당하신 분 성명, 연락처, 사고 당시 주민등록상 주소지를 입력하고 보험금청구서와 구비서류를 첨부해 보내실 수 있습니다. 전송 완료 안내가 나올 때까지 기다려 주세요.": "Open “Send insurance claim documents”, enter the injured person’s name, contact number and registered municipality at the time of the accident, and attach the claim form and supporting documents. Wait until the transmission confirmation appears.", "보험금 청구서류 보내기": "Send insurance claim documents", "어떤 파일을 몇 개까지 첨부할 수 있나요?": "Which files can I attach, and how many?", "사진, PDF, 한글, 워드, 엑셀 등 파일 종류에 제한 없이 선택할 수 있습니다. 최대 10개, 합계 20MB까지 첨부 가능합니다. 수신 메일의 보안 정책에 따라 일부 파일은 차단될 수 있습니다.": "You can select any file type, including photos, PDF, Hangul, Word and Excel. Attach up to 10 files, totaling no more than 20 MB. The receiving email service’s security policy may block some files.", "팩스나 이메일로도 접수할 수 있나요?": "Can I submit by fax or email?", "팩스 0507-774-0662 또는 이메일 simin@siminins.co.kr로 보험금청구서와 구비서류를 보내실 수 있습니다.": "Send your claim form and supporting documents by fax to 0507-774-0662 or by email to simin@siminins.co.kr.", "제 사고가 청구 대상인지 궁금해요.": "Is my accident eligible for a claim?", "먼저 사고일자 기준으로 조회한 해당 지자체의 가입 담보 및 보장내용과 사고내용을 비교해 주세요. 확인이 어려우면 카카오상담 또는": "Compare your accident with the municipality’s coverage for the accident date. If you need help, contact us via KakaoTalk or", "대표번호 1522-3556": "Main number: 1522-3556", "으로 문의해 주세요. 실제 보험금 지급 여부는 가입 담보, 약관 및 보장조건에 따라 달라질 수 있습니다.": ". Payment eligibility depends on the coverage purchased, policy terms and coverage conditions.", "카카오상담": "KakaoTalk consultation", "지자체가 가입한 시민안전보험은 해당 지역 주민이 별도 가입 신청 없이 보장 대상이 됩니다. 보장내용과 조건은 지자체마다 다릅니다.": "Residents are automatically included in their municipality’s citizen safety insurance without applying separately. Coverage and conditions vary by municipality.", "사고 당시 주민등록상 주소지를 선택해 주세요.": "Select your registered municipality at the time of the accident.", "조회되지 않더라도 미가입을 뜻하지는 않습니다. 해당 지자체에 가입 여부와 접수처를 확인해 주세요.": "No result does not necessarily mean there is no insurance. Ask your municipality about coverage and the claims office.", "사고를 당하신 분 성명": "Name of the person involved in the accident", "사고 당시 주민등록상 주소지": "Registered municipality at the time of the accident", "서류가 담당자 접수 메일로 전송되었습니다. 메일 전송 완료는 보상심사 또는 보험금 지급 확정을 의미하지 않습니다. 추가 확인이 필요하면 카카오상담 또는 대표번호 1522-3556으로 문의해 주세요.": "Your documents have been sent to the claims team’s email inbox. Email transmission does not mean that claim review is complete or payment is approved. For further assistance, contact us via KakaoTalk or at 1522-3556."});
-  Object.assign(exactJapanese,{"자주 묻는 질문": "よくあるご質問", "조회부터 서류 접수까지, 궁금한 내용을 눌러 확인해 주세요.": "加入内容の照会から書類提出まで、質問を押してご確認ください。", "시민안전보험은 어떻게 가입하나요?": "市民安全保険にはどうすれば加入できますか？", "가입을 위해 주민등록번호를 제출하거나 별도로 신청하실 필요가 없습니다.": "加入のために住民登録番号を提出したり、別途申し込んだりする必要はありません。", "시민안전보험은 지자체가 보험료를 부담하여 주민 전체를 대상으로 가입하는 복지 성격의 보험입니다. 해당 지자체가 시민안전보험에 가입했다면, 그 지역에 주민등록을 둔 주민은 별도 신청 없이 자동으로 가입 대상이 됩니다. 개인이 보험료를 내실 필요도 없습니다.": "市民安全保険は、自治体が住民全体を対象に保険料を負担して加入する福祉的な保険です。自治体が加入している場合、その地域に住民登録のある住民は別途申込みなしで自動的に加入対象となります。個人で保険料を支払う必要もありません。", "다만, 보험금을 청구할 때에는 본인 확인과 사고 당시 주소지 확인을 위한 서류가 필요합니다.": "ただし、保険金を請求する際には、本人確認と事故当時の住所を確認する書類が必要です。", "사고 발생 당시 주민등록상 주소지와 해당 지자체의 보험기간이 기준입니다.": "事故当時の住民登録上の住所と、自治体の保険期間を基準に確認します。", "보험기간 중 발생한 사고가 해당 지자체의 가입 담보와 보장조건에 해당하면 보험금을 청구하실 수 있습니다. 보험기간과 보장내용은 지자체별·연도별로 다르므로 사고일자를 기준으로 조회해 주세요.": "保険期間中の事故が自治体の加入補償と条件に該当すれば、保険金を請求できます。保険期間と補償内容は自治体・年度ごとに異なるため、事故日を基準に照会してください。", "우리 지자체 가입내용 조회": "自治体の加入内容を確認", "우리 지자체의 가입내용은 어디서 확인하나요?": "自治体の加入内容はどこで確認できますか？", "「시민안전보험 조회 · 청구 안내」에서 사고일자를 입력하고 시도·시군구를 선택해 조회해 주세요. 조회된 담보명을 누르면 보장내용을 확인할 수 있습니다.": "「市民安全保険の照会・請求案内」で事故日を入力し、広域自治体と市・郡・区を選択して検索してください。補償名を押すと詳細を確認できます。", "가입내용 조회": "加入内容を照会", "우리 지자체가 조회되지 않으면 어떻게 하나요?": "自治体が検索に出てこない場合は？", "본 서비스는 현재 계약 및 운영 중인 지자체만 조회됩니다. 조회되지 않더라도 미가입을 뜻하지는 않습니다. 접수처가 다를 수 있으므로 해당 지자체로 문의해 주세요.": "本サービスは現在契約・運営中の自治体のみ照会できます。検索結果がなくても未加入とは限りません。受付先が異なる場合があるため、該当自治体にお問い合わせください。", "보험금청구서와 구비서류는 어디서 받나요?": "請求書と必要書類の案内はどこで入手できますか？", "조회 · 청구 안내 화면에서 가입 담보와 보장내용을 확인한 뒤, 「보험금청구서 다운로드」와 「구비서류 안내문 다운로드」를 이용해 주세요.": "照会・請求案内画面で加入補償と内容を確認し、「請求書をダウンロード」「必要書類案内をダウンロード」をご利用ください。", "청구서·구비서류 안내": "請求書・必要書類の案内", "홈페이지에서 서류를 보낼 수 있나요?": "ホームページから書類を送れますか？", "「보험금 청구서류 보내기」에서 사고를 당하신 분 성명, 연락처, 사고 당시 주민등록상 주소지를 입력하고 보험금청구서와 구비서류를 첨부해 보내실 수 있습니다. 전송 완료 안내가 나올 때까지 기다려 주세요.": "「保険金請求書類を送る」でけがをされた方の氏名、連絡先、事故当時の住民登録上の自治体を入力し、請求書と必要書類を添付してください。送信完了の案内が出るまでお待ちください。", "보험금 청구서류 보내기": "保険金請求書類を送る", "어떤 파일을 몇 개까지 첨부할 수 있나요?": "添付できるファイルの種類と上限は？", "사진, PDF, 한글, 워드, 엑셀 등 파일 종류에 제한 없이 선택할 수 있습니다. 최대 10개, 합계 20MB까지 첨부 가능합니다. 수신 메일의 보안 정책에 따라 일부 파일은 차단될 수 있습니다.": "写真、PDF、ハングル、Word、Excelなど、ファイル形式を問わず選択できます。最大10件、合計20MBまで添付できます。受信メールのセキュリティ方針により、一部のファイルは遮断される場合があります。", "팩스나 이메일로도 접수할 수 있나요?": "FAXやメールでも提出できますか？", "팩스 0507-774-0662 또는 이메일 simin@siminins.co.kr로 보험금청구서와 구비서류를 보내실 수 있습니다.": "FAX 0507-774-0662 またはメール simin@siminins.co.kr に請求書と必要書類をお送りいただけます。", "제 사고가 청구 대상인지 궁금해요.": "自分の事故が請求対象か知りたいです。", "먼저 사고일자 기준으로 조회한 해당 지자체의 가입 담보 및 보장내용과 사고내용을 비교해 주세요. 확인이 어려우면 카카오상담 또는": "事故日を基準に照会した自治体の補償内容と事故内容を比較してください。不明な場合はKakaoTalk相談、または", "대표번호 1522-3556": "代表番号 1522-3556", "으로 문의해 주세요. 실제 보험금 지급 여부는 가입 담보, 약관 및 보장조건에 따라 달라질 수 있습니다.": "へお問い合わせください。支払可否は加入補償、約款および補償条件によって異なります。", "카카오상담": "KakaoTalk相談", "지자체가 가입한 시민안전보험은 해당 지역 주민이 별도 가입 신청 없이 보장 대상이 됩니다. 보장내용과 조건은 지자체마다 다릅니다.": "自治体が加入した市民安全保険は、その地域の住民が別途申込みなしで対象となります。補償内容と条件は自治体によって異なります。", "사고 당시 주민등록상 주소지를 선택해 주세요.": "事故当時の住民登録上の自治体を選択してください。", "조회되지 않더라도 미가입을 뜻하지는 않습니다. 해당 지자체에 가입 여부와 접수처를 확인해 주세요.": "検索結果がなくても未加入とは限りません。加入状況と受付先を自治体にご確認ください。", "사고를 당하신 분 성명": "事故に遭われた方の氏名", "사고 당시 주민등록상 주소지": "事故当時の住民登録上の自治体", "서류가 담당자 접수 메일로 전송되었습니다. 메일 전송 완료는 보상심사 또는 보험금 지급 확정을 의미하지 않습니다. 추가 확인이 필요하면 카카오상담 또는 대표번호 1522-3556으로 문의해 주세요.": "書類を担当窓口のメールに送信しました。送信完了は審査完了や保険金支払の確定を意味しません。確認が必要な場合はKakaoTalk相談または代表番号1522-3556へお問い合わせください。"});
-  Object.assign(exactChinese,{"자주 묻는 질문": "常见问题", "조회부터 서류 접수까지, 궁금한 내용을 눌러 확인해 주세요.": "从查询保障到提交材料，请点击问题查看说明。", "시민안전보험은 어떻게 가입하나요?": "如何参加市民安全保险？", "가입을 위해 주민등록번호를 제출하거나 별도로 신청하실 필요가 없습니다.": "参保无需提交居民登记号码，也无需另行申请。", "시민안전보험은 지자체가 보험료를 부담하여 주민 전체를 대상으로 가입하는 복지 성격의 보험입니다. 해당 지자체가 시민안전보험에 가입했다면, 그 지역에 주민등록을 둔 주민은 별도 신청 없이 자동으로 가입 대상이 됩니다. 개인이 보험료를 내실 필요도 없습니다.": "市民安全保险是地方政府为全体居民统一投保并承担保费的福利性质保险。如果所在地政府已投保，在该地区登记居住的居民无需另行申请即可自动成为参保对象，个人也无需缴纳保费。", "다만, 보험금을 청구할 때에는 본인 확인과 사고 당시 주소지 확인을 위한 서류가 필요합니다.": "但申请理赔时，需要提交用于核实本人身份及事故发生时登记地址的材料。", "사고 발생 당시 주민등록상 주소지와 해당 지자체의 보험기간이 기준입니다.": "以事故发生时的居民登记地址和该地方政府的保险期间为准。", "보험기간 중 발생한 사고가 해당 지자체의 가입 담보와 보장조건에 해당하면 보험금을 청구하실 수 있습니다. 보험기간과 보장내용은 지자체별·연도별로 다르므로 사고일자를 기준으로 조회해 주세요.": "保险期间内发生的事故符合当地投保项目及保障条件时，可以申请理赔。保险期间与保障内容因地区和年度而异，请按事故日期查询。", "우리 지자체 가입내용 조회": "查询所在地保障", "우리 지자체의 가입내용은 어디서 확인하나요?": "在哪里查询所在地的保障内容？", "「시민안전보험 조회 · 청구 안내」에서 사고일자를 입력하고 시도·시군구를 선택해 조회해 주세요. 조회된 담보명을 누르면 보장내용을 확인할 수 있습니다.": "打开“市民安全保险查询及理赔指南”，输入事故日期，选择市道及市郡区后查询。点击保障项目名称可查看详细内容。", "가입내용 조회": "查询保障", "우리 지자체가 조회되지 않으면 어떻게 하나요?": "查不到所在地怎么办？", "본 서비스는 현재 계약 및 운영 중인 지자체만 조회됩니다. 조회되지 않더라도 미가입을 뜻하지는 않습니다. 접수처가 다를 수 있으므로 해당 지자체로 문의해 주세요.": "本服务仅提供目前签约及运营中的地方政府查询。查不到并不意味着未参保。受理机构可能不同，请咨询当地政府。", "보험금청구서와 구비서류는 어디서 받나요?": "在哪里获取理赔申请表和所需材料清单？", "조회 · 청구 안내 화면에서 가입 담보와 보장내용을 확인한 뒤, 「보험금청구서 다운로드」와 「구비서류 안내문 다운로드」를 이용해 주세요.": "在查询及理赔指南中确认投保项目和保障内容，然后点击“下载理赔申请表”和“下载所需材料指南”。", "청구서·구비서류 안내": "申请表及材料指南", "홈페이지에서 서류를 보낼 수 있나요?": "可以通过网站发送材料吗？", "「보험금 청구서류 보내기」에서 사고를 당하신 분 성명, 연락처, 사고 당시 주민등록상 주소지를 입력하고 보험금청구서와 구비서류를 첨부해 보내실 수 있습니다. 전송 완료 안내가 나올 때까지 기다려 주세요.": "在“发送保险理赔材料”中输入受伤者姓名、联系电话和事故发生时登记居住的地区，并附上申请表及所需材料。请等待发送完成提示。", "보험금 청구서류 보내기": "发送保险理赔材料", "어떤 파일을 몇 개까지 첨부할 수 있나요?": "可以上传哪些文件，数量上限是多少？", "사진, PDF, 한글, 워드, 엑셀 등 파일 종류에 제한 없이 선택할 수 있습니다. 최대 10개, 합계 20MB까지 첨부 가능합니다. 수신 메일의 보안 정책에 따라 일부 파일은 차단될 수 있습니다.": "照片、PDF、韩文文档、Word、Excel等文件均可选择，不限制格式。最多10个文件，总计不超过20MB。收件邮箱的安全策略可能拦截部分文件。", "팩스나 이메일로도 접수할 수 있나요?": "可以通过传真或电子邮件提交吗？", "팩스 0507-774-0662 또는 이메일 simin@siminins.co.kr로 보험금청구서와 구비서류를 보내실 수 있습니다.": "可将理赔申请表及所需材料传真至0507-774-0662，或发送至simin@siminins.co.kr。", "제 사고가 청구 대상인지 궁금해요.": "我的事故是否属于理赔范围？", "먼저 사고일자 기준으로 조회한 해당 지자체의 가입 담보 및 보장내용과 사고내용을 비교해 주세요. 확인이 어려우면 카카오상담 또는": "请先将事故情况与按事故日期查询到的当地保障内容进行比较。如有疑问，请通过KakaoTalk咨询或拨打", "대표번호 1522-3556": "总机 1522-3556", "으로 문의해 주세요. 실제 보험금 지급 여부는 가입 담보, 약관 및 보장조건에 따라 달라질 수 있습니다.": "进行咨询。实际是否赔付取决于投保项目、保险条款及保障条件。", "카카오상담": "KakaoTalk咨询", "지자체가 가입한 시민안전보험은 해당 지역 주민이 별도 가입 신청 없이 보장 대상이 됩니다. 보장내용과 조건은 지자체마다 다릅니다.": "地方政府投保的市民安全保险无需居民另行申请。保障内容及条件因地区而异。", "사고 당시 주민등록상 주소지를 선택해 주세요.": "请选择事故发生时居民登记所在的地区。", "조회되지 않더라도 미가입을 뜻하지는 않습니다. 해당 지자체에 가입 여부와 접수처를 확인해 주세요.": "查不到并不意味着未参保。请向当地政府确认参保情况和受理机构。", "사고를 당하신 분 성명": "事故当事人姓名", "사고 당시 주민등록상 주소지": "事故发生时居民登记所在地区", "서류가 담당자 접수 메일로 전송되었습니다. 메일 전송 완료는 보상심사 또는 보험금 지급 확정을 의미하지 않습니다. 추가 확인이 필요하면 카카오상담 또는 대표번호 1522-3556으로 문의해 주세요.": "材料已发送至受理人员邮箱。发送完成不代表审核完成或已获赔付批准。如需进一步确认，请通过KakaoTalk或总机1522-3556咨询。"});
-Object.assign(exactEnglish,{"보낸 서류가 잘 도착했는지 확인 전화를 해야 하나요?": "Do I need to call to confirm that my documents arrived?", "별도로 도착 확인 전화를 하지 않으셔도 됩니다.": "You do not need to make a separate receipt-confirmation call.", "팩스·이메일·홈페이지로 보내신 서류는 담당자가 확인하여 접수 등록한 뒤, 신청서에 기재하신 휴대폰 번호로 접수 완료 문자를 보내드립니다. 미비서류가 있는 경우에는 필요한 서류를 안내하는 문자도 보내드립니다.": "After reviewing and registering documents sent by fax, email or this website, staff send a registration confirmation text to the mobile number on your claim form. If documents are missing, you will also receive a text explaining what to provide.", "서류를 보내신 뒤 1~2일이 지나도 문자를 받지 못하신 경우에만 대표번호 1522-3556으로 문의해 주세요.": "Only contact 1522-3556 if you have not received a text 1–2 days after sending your documents.", "팩스 전송 오류 등으로 서류가 도착하지 않았을 수 있으므로, 이때 수신 여부를 확인해 드립니다.": "A fax transmission error or other delivery issue may have prevented receipt. In that case, we will check whether your documents arrived.", "서류가 담당자 접수 메일로 전송되었습니다. 담당자가 서류를 확인하여 접수 등록하면 신청서에 기재하신 휴대폰 번호로 접수 완료 문자가 발송됩니다. 미비서류가 있으면 보완 안내 문자도 발송되므로 별도로 도착 확인 전화를 하지 않으셔도 됩니다. 서류를 보내신 뒤 1~2일이 지나도 문자를 받지 못하신 경우에만 대표번호 1522-3556으로 문의해 주세요. 서류 전송 완료는 보험금 지급 확정을 의미하지 않습니다.": "Your documents have been sent to the claims inbox. Once staff review and register them, a confirmation text will be sent to the mobile number on your claim form. Missing-document instructions will also be sent by text, so there is no need to call separately to confirm receipt. Only call 1522-3556 if no text arrives 1–2 days after sending. Transmission does not mean payment has been approved.", "담당자가 접수 등록하면 신청서에 기재하신 휴대폰으로 접수 완료 문자가 발송됩니다. 미비서류는 문자로 안내해 드립니다. 별도 확인 전화는 필요 없으며, 서류 발송 후 1~2일이 지나도 문자가 없을 때만 문의해 주세요.": "Once staff register your documents, a confirmation text is sent to the mobile number on your claim form. Missing documents are also notified by text. No separate confirmation call is needed; contact us only if no text arrives 1–2 days after sending."});
-Object.assign(exactJapanese,{"보낸 서류가 잘 도착했는지 확인 전화를 해야 하나요?": "書類が届いたか確認の電話は必要ですか？", "별도로 도착 확인 전화를 하지 않으셔도 됩니다.": "到着確認のために別途お電話いただく必要はありません。", "팩스·이메일·홈페이지로 보내신 서류는 담당자가 확인하여 접수 등록한 뒤, 신청서에 기재하신 휴대폰 번호로 접수 완료 문자를 보내드립니다. 미비서류가 있는 경우에는 필요한 서류를 안내하는 문자도 보내드립니다.": "FAX・メール・ホームページで送られた書類を担当者が確認し受付登録すると、請求書に記載された携帯電話番号へ受付完了のSMSを送信します。不足書類がある場合も、必要書類をSMSでご案内します。", "서류를 보내신 뒤 1~2일이 지나도 문자를 받지 못하신 경우에만 대표번호 1522-3556으로 문의해 주세요.": "送信後1～2日が過ぎてもSMSが届かない場合に限り、代表番号1522-3556へお問い合わせください。", "팩스 전송 오류 등으로 서류가 도착하지 않았을 수 있으므로, 이때 수신 여부를 확인해 드립니다.": "FAX送信エラーなどで書類が届いていない可能性があるため、その際に受信状況を確認します。", "서류가 담당자 접수 메일로 전송되었습니다. 담당자가 서류를 확인하여 접수 등록하면 신청서에 기재하신 휴대폰 번호로 접수 완료 문자가 발송됩니다. 미비서류가 있으면 보완 안내 문자도 발송되므로 별도로 도착 확인 전화를 하지 않으셔도 됩니다. 서류를 보내신 뒤 1~2일이 지나도 문자를 받지 못하신 경우에만 대표번호 1522-3556으로 문의해 주세요. 서류 전송 완료는 보험금 지급 확정을 의미하지 않습니다.": "書類を担当窓口のメールへ送信しました。担当者が確認・受付登録すると、請求書に記載された携帯電話番号へ受付完了のSMSを送信します。不足書類もSMSでご案内するため、別途到着確認のお電話は不要です。送信後1～2日が過ぎてもSMSが届かない場合に限り、1522-3556へお問い合わせください。送信完了は保険金支払の確定を意味しません。", "담당자가 접수 등록하면 신청서에 기재하신 휴대폰으로 접수 완료 문자가 발송됩니다. 미비서류는 문자로 안내해 드립니다. 별도 확인 전화는 필요 없으며, 서류 발송 후 1~2일이 지나도 문자가 없을 때만 문의해 주세요.": "担当者が受付登録すると、請求書記載の携帯電話へ受付完了のSMSを送信します。不足書類もSMSでご案内します。別途確認のお電話は不要です。送信後1～2日が過ぎてもSMSが届かない場合のみお問い合わせください。"});
-Object.assign(exactChinese,{"보낸 서류가 잘 도착했는지 확인 전화를 해야 하나요?": "需要打电话确认材料是否收到吗？", "별도로 도착 확인 전화를 하지 않으셔도 됩니다.": "无需另行打电话确认材料是否送达。", "팩스·이메일·홈페이지로 보내신 서류는 담당자가 확인하여 접수 등록한 뒤, 신청서에 기재하신 휴대폰 번호로 접수 완료 문자를 보내드립니다. 미비서류가 있는 경우에는 필요한 서류를 안내하는 문자도 보내드립니다.": "工作人员核查并登记通过传真、邮件或网站发送的材料后，会向申请表所填手机号发送受理登记完成短信。如有缺失材料，也会通过短信告知需要补交的材料。", "서류를 보내신 뒤 1~2일이 지나도 문자를 받지 못하신 경우에만 대표번호 1522-3556으로 문의해 주세요.": "仅在发送材料后1～2天仍未收到短信时，请拨打总机1522-3556咨询。", "팩스 전송 오류 등으로 서류가 도착하지 않았을 수 있으므로, 이때 수신 여부를 확인해 드립니다.": "传真传输错误等原因可能导致材料未送达，届时我们会核查收件情况。", "서류가 담당자 접수 메일로 전송되었습니다. 담당자가 서류를 확인하여 접수 등록하면 신청서에 기재하신 휴대폰 번호로 접수 완료 문자가 발송됩니다. 미비서류가 있으면 보완 안내 문자도 발송되므로 별도로 도착 확인 전화를 하지 않으셔도 됩니다. 서류를 보내신 뒤 1~2일이 지나도 문자를 받지 못하신 경우에만 대표번호 1522-3556으로 문의해 주세요. 서류 전송 완료는 보험금 지급 확정을 의미하지 않습니다.": "材料已发送至受理邮箱。工作人员核查并登记后，会向申请表所填手机号发送受理登记完成短信。缺失材料也将通过短信告知，因此无需另行致电确认。仅在发送后1～2天仍未收到短信时，请拨打1522-3556。发送完成不代表赔付已获批准。", "담당자가 접수 등록하면 신청서에 기재하신 휴대폰으로 접수 완료 문자가 발송됩니다. 미비서류는 문자로 안내해 드립니다. 별도 확인 전화는 필요 없으며, 서류 발송 후 1~2일이 지나도 문자가 없을 때만 문의해 주세요.": "工作人员登记受理后，会向申请表所填手机号发送受理登记完成短信。缺失材料也会通过短信告知。无需另行致电确认，仅在发送后1～2天仍无短信时咨询。"});
+  Object.assign(exactEnglish,{"유니온인스플러스": "Union Ins Plus", "시민의 일상에 안심을,": "Peace of mind for everyday life,", "지자체의 내일에 신뢰를.": "Trust for communities tomorrow.", "지자체와 시민을 잇는 보험 전문 파트너": "Your insurance partner connecting communities and residents", "시민안전보험부터 보험금 청구까지,": "From citizen safety insurance to claims,", "필요한 순간에 함께합니다.": "Here when you need us.", "시민안전보험 조회 · 청구 안내": "Citizen Insurance · Coverage & Claims", "가입 · 보장내용 조회": "Check Coverage", "우리 지자체의 시민안전보험을 확인하세요.": "Check your municipality’s citizen safety insurance.", "보험금 청구서류 보내기": "Submit Claim Documents", "보험금 청구 서류를 간편하게 접수하세요.": "Submit your claim documents easily.", "카카오톡 상담": "KakaoTalk Support", "궁금한 점을 빠르게 상담받으세요.": "Get quick answers to your questions.", "보험금 청구,": "Making a claim?", "이렇게 진행하세요.": "Follow these steps.", "지자체 조회": "Find Your Municipality", "사고일자를 기준으로 가입 지자체를 확인합니다.": "Check municipal coverage as of the accident date.", "보장내용 확인": "Review Coverage", "가입 담보와 보장내용을 확인합니다.": "Review coverage, conditions and eligibility.", "청구서류 준비": "Prepare Documents", "보험금청구서와 필요한 구비서류를 준비합니다.": "Prepare the claim form and required documents.", "서류 접수": "Submit Documents", "준비한 서류를 이메일 또는 팩스로 제출합니다.": "Upload your documents to submit a claim.", "※ 실제 보험금 지급 여부는 가입 담보, 약관 및 보장조건에 따라 달라질 수 있습니다.": "※ Payment depends on the insured coverage, policy terms and conditions."});
+  Object.assign(exactChinese,{"유니온인스플러스": "优联保险服务", "시민의 일상에 안심을,": "守护市民日常安心，", "지자체의 내일에 신뢰를.": "为地方政府的未来增添信赖。", "지자체와 시민을 잇는 보험 전문 파트너": "连接地方政府与市民的专业保险伙伴", "시민안전보험부터 보험금 청구까지,": "从市民安全保险到理赔申请，", "필요한 순간에 함께합니다.": "在您需要时与您同行。", "시민안전보험 조회 · 청구 안내": "市民安全保险查询与理赔指南", "가입 · 보장내용 조회": "查询参保与保障内容", "우리 지자체의 시민안전보험을 확인하세요.": "查看所在地方政府的市民安全保险。", "보험금 청구서류 보내기": "提交理赔材料", "보험금 청구 서류를 간편하게 접수하세요.": "便捷提交保险理赔材料。", "카카오톡 상담": "KakaoTalk咨询", "궁금한 점을 빠르게 상담받으세요.": "快速咨询您的疑问。", "보험금 청구,": "保险理赔，", "이렇게 진행하세요.": "请按以下步骤办理。", "지자체 조회": "查询地方政府", "사고일자를 기준으로 가입 지자체를 확인합니다.": "按事故日期确认地方政府的参保情况。", "보장내용 확인": "确认保障内容", "가입 담보와 보장내용을 확인합니다.": "确认已投保项目、保障条件及是否适用。", "청구서류 준비": "准备理赔材料", "보험금청구서와 필요한 구비서류를 준비합니다.": "准备保险金申请表及所需材料。", "서류 접수": "提交材料", "준비한 서류를 이메일 또는 팩스로 제출합니다.": "上传准备好的材料，办理保险理赔申请。", "※ 실제 보험금 지급 여부는 가입 담보, 약관 및 보장조건에 따라 달라질 수 있습니다.": "※ 实际赔付与否取决于投保项目、保险条款及保障条件。"});
+  Object.assign(exactJapanese,{"유니온인스플러스": "ユニオンインスプラス", "시민의 일상에 안심을,": "市民の日常に安心を、", "지자체의 내일에 신뢰를.": "自治体の未来に信頼を。", "지자체와 시민을 잇는 보험 전문 파트너": "自治体と市民をつなぐ保険の専門パートナー", "시민안전보험부터 보험금 청구까지,": "市民安全保険から保険金請求まで、", "필요한 순간에 함께합니다.": "必要なときに寄り添います。", "시민안전보험 조회 · 청구 안내": "市民安全保険の照会・請求案内", "가입 · 보장내용 조회": "加入・補償内容の照会", "우리 지자체의 시민안전보험을 확인하세요.": "お住まいの自治体の市民安全保険をご確認ください。", "보험금 청구서류 보내기": "請求書類の提出", "보험금 청구 서류를 간편하게 접수하세요.": "保険金請求書類を簡単に提出できます。", "카카오톡 상담": "KakaoTalk相談", "궁금한 점을 빠르게 상담받으세요.": "ご不明な点はお気軽にご相談ください。", "보험금 청구,": "保険金の請求は、", "이렇게 진행하세요.": "以下の手順で進めてください。", "지자체 조회": "自治体を検索", "사고일자를 기준으로 가입 지자체를 확인합니다.": "事故日を基準に自治体の加入状況を確認します。", "보장내용 확인": "補償内容を確認", "가입 담보와 보장내용을 확인합니다.": "加入補償・補償条件と適用可否を確認します。", "청구서류 준비": "請求書類を準備", "보험금청구서와 필요한 구비서류를 준비합니다.": "保険金請求書と必要書類を準備します。", "서류 접수": "書類を提出", "준비한 서류를 이메일 또는 팩스로 제출합니다.": "準備した書類を提出して保険金を請求します。", "※ 실제 보험금 지급 여부는 가입 담보, 약관 및 보장조건에 따라 달라질 수 있습니다.": "※ 実際の支払可否は加入補償・約款・補償条件により異なります。"});
+  Object.assign(exactEnglish,{"자주 묻는 질문": "Frequently asked questions", "조회부터 서류 접수까지, 궁금한 내용을 눌러 확인해 주세요.": "Select a question for help with checking coverage and submitting documents.", "시민안전보험은 어떻게 가입하나요?": "How do I enroll in citizen safety insurance?", "가입을 위해 주민등록번호를 제출하거나 별도로 신청하실 필요가 없습니다.": "You do not need to submit your resident registration number or apply separately to enroll.", "시민안전보험은 지자체가 보험료를 부담하여 주민 전체를 대상으로 가입하는 복지 성격의 보험입니다. 해당 지자체가 시민안전보험에 가입했다면, 그 지역에 주민등록을 둔 주민은 별도 신청 없이 자동으로 가입 대상이 됩니다. 개인이 보험료를 내실 필요도 없습니다.": "Citizen safety insurance is a community welfare insurance policy purchased and paid for by the local government for its residents. If your municipality has a policy, residents registered there are automatically included without a separate application. Residents do not pay the premium.", "다만, 보험금을 청구할 때에는 본인 확인과 사고 당시 주소지 확인을 위한 서류가 필요합니다.": "When making a claim, however, documents verifying your identity and registered address at the time of the accident are required.", "사고 발생 당시 주민등록상 주소지와 해당 지자체의 보험기간이 기준입니다.": "Your registered address at the time of the accident and the municipality’s policy period are the basis for checking coverage.", "보험기간 중 발생한 사고가 해당 지자체의 가입 담보와 보장조건에 해당하면 보험금을 청구하실 수 있습니다. 보험기간과 보장내용은 지자체별·연도별로 다르므로 사고일자를 기준으로 조회해 주세요.": "You may file a claim if the accident occurred within the policy period and meets the policy’s coverage conditions. Policy periods and coverage vary by municipality and year, so search using the accident date.", "우리 지자체 가입내용 조회": "Check my municipality’s coverage", "우리 지자체의 가입내용은 어디서 확인하나요?": "Where can I check my municipality’s coverage?", "「시민안전보험 조회 · 청구 안내」에서 사고일자를 입력하고 시도·시군구를 선택해 조회해 주세요. 조회된 담보명을 누르면 보장내용을 확인할 수 있습니다.": "Open “Citizen safety insurance — coverage and claims”, enter the accident date, select the province/city and municipality, and search. Select a coverage name to read its details.", "가입내용 조회": "Check coverage", "우리 지자체가 조회되지 않으면 어떻게 하나요?": "What if my municipality does not appear?", "본 서비스는 현재 계약 및 운영 중인 지자체만 조회됩니다. 조회되지 않더라도 미가입을 뜻하지는 않습니다. 접수처가 다를 수 있으므로 해당 지자체로 문의해 주세요.": "This service only lists municipalities whose contracts we currently administer. No result does not necessarily mean there is no insurance. The claims office may be different; contact your municipality.", "보험금청구서와 구비서류는 어디서 받나요?": "Where can I get the claim form and document checklist?", "조회 · 청구 안내 화면에서 가입 담보와 보장내용을 확인한 뒤, 「보험금청구서 다운로드」와 「구비서류 안내문 다운로드」를 이용해 주세요.": "Check the registered coverage in the coverage and claims window, then select “Download claim form” and “Download required documents guide”.", "청구서·구비서류 안내": "Claim form and document guide", "보험금 청구서류는 어떻게 준비하나요?": "Can I send documents through this website?", "「청구서류 준비」에서 담보 조회·조건 확인, 청구서 작성, 구비서류 준비, 제출 순서를 확인하실 수 있습니다.": "Open “Send insurance claim documents”, enter the injured person’s name, contact number and registered municipality at the time of the accident, and attach the claim form and supporting documents. Wait until the transmission confirmation appears.", "보험금 청구서류 보내기": "Send insurance claim documents", "서류를 제출하기 전에 무엇을 확인하나요?": "Which files can I attach, and how many?", "사고자와 청구자 정보, 사고일자, 계좌정보를 확인하고 청구서·동의서의 필요한 체크와 서명을 빠짐없이 작성해 주세요. 해당 담보의 구비서류를 준비한 뒤 이메일 또는 팩스로 제출해 주세요.": "You can select any file type, including photos, PDF, Hangul, Word and Excel. Attach up to 10 files, totaling no more than 20 MB. The receiving email service’s security policy may block some files.", "팩스나 이메일로도 접수할 수 있나요?": "Can I submit by fax or email?", "팩스 0507-774-0662 또는 이메일 simin@siminins.co.kr로 보험금청구서와 구비서류를 보내실 수 있습니다.": "Send your claim form and supporting documents by fax to 0507-774-0662 or by email to simin@siminins.co.kr.", "제 사고가 청구 대상인지 궁금해요.": "Is my accident eligible for a claim?", "먼저 사고일자 기준으로 조회한 해당 지자체의 가입 담보 및 보장내용과 사고내용을 비교해 주세요. 확인이 어려우면 카카오상담 또는": "Compare your accident with the municipality’s coverage for the accident date. If you need help, contact us via KakaoTalk or", "대표번호 1522-3556": "Main number: 1522-3556", "으로 문의해 주세요. 실제 보험금 지급 여부는 가입 담보, 약관 및 보장조건에 따라 달라질 수 있습니다.": ". Payment eligibility depends on the coverage purchased, policy terms and coverage conditions.", "카카오상담": "KakaoTalk consultation", "지자체가 가입한 시민안전보험은 해당 지역 주민이 별도 가입 신청 없이 보장 대상이 됩니다. 보장내용과 조건은 지자체마다 다릅니다.": "Residents are automatically included in their municipality’s citizen safety insurance without applying separately. Coverage and conditions vary by municipality.", "사고 당시 주민등록상 주소지를 선택해 주세요.": "Select your registered municipality at the time of the accident.", "조회되지 않더라도 미가입을 뜻하지는 않습니다. 해당 지자체에 가입 여부와 접수처를 확인해 주세요.": "No result does not necessarily mean there is no insurance. Ask your municipality about coverage and the claims office.", "사고를 당하신 분 성명": "Name of the person involved in the accident", "사고 당시 주민등록상 주소지": "Registered municipality at the time of the accident", "서류가 담당자 접수 메일로 전송되었습니다. 메일 전송 완료는 보상심사 또는 보험금 지급 확정을 의미하지 않습니다. 추가 확인이 필요하면 카카오상담 또는 대표번호 1522-3556으로 문의해 주세요.": "Your documents have been sent to the claims team’s email inbox. Email transmission does not mean that claim review is complete or payment is approved. For further assistance, contact us via KakaoTalk or at 1522-3556."});
+  Object.assign(exactJapanese,{"자주 묻는 질문": "よくあるご質問", "조회부터 서류 접수까지, 궁금한 내용을 눌러 확인해 주세요.": "加入内容の照会から書類提出まで、質問を押してご確認ください。", "시민안전보험은 어떻게 가입하나요?": "市民安全保険にはどうすれば加入できますか？", "가입을 위해 주민등록번호를 제출하거나 별도로 신청하실 필요가 없습니다.": "加入のために住民登録番号を提出したり、別途申し込んだりする必要はありません。", "시민안전보험은 지자체가 보험료를 부담하여 주민 전체를 대상으로 가입하는 복지 성격의 보험입니다. 해당 지자체가 시민안전보험에 가입했다면, 그 지역에 주민등록을 둔 주민은 별도 신청 없이 자동으로 가입 대상이 됩니다. 개인이 보험료를 내실 필요도 없습니다.": "市民安全保険は、自治体が住民全体を対象に保険料を負担して加入する福祉的な保険です。自治体が加入している場合、その地域に住民登録のある住民は別途申込みなしで自動的に加入対象となります。個人で保険料を支払う必要もありません。", "다만, 보험금을 청구할 때에는 본인 확인과 사고 당시 주소지 확인을 위한 서류가 필요합니다.": "ただし、保険金を請求する際には、本人確認と事故当時の住所を確認する書類が必要です。", "사고 발생 당시 주민등록상 주소지와 해당 지자체의 보험기간이 기준입니다.": "事故当時の住民登録上の住所と、自治体の保険期間を基準に確認します。", "보험기간 중 발생한 사고가 해당 지자체의 가입 담보와 보장조건에 해당하면 보험금을 청구하실 수 있습니다. 보험기간과 보장내용은 지자체별·연도별로 다르므로 사고일자를 기준으로 조회해 주세요.": "保険期間中の事故が自治体の加入補償と条件に該当すれば、保険金を請求できます。保険期間と補償内容は自治体・年度ごとに異なるため、事故日を基準に照会してください。", "우리 지자체 가입내용 조회": "自治体の加入内容を確認", "우리 지자체의 가입내용은 어디서 확인하나요?": "自治体の加入内容はどこで確認できますか？", "「시민안전보험 조회 · 청구 안내」에서 사고일자를 입력하고 시도·시군구를 선택해 조회해 주세요. 조회된 담보명을 누르면 보장내용을 확인할 수 있습니다.": "「市民安全保険の照会・請求案内」で事故日を入力し、広域自治体と市・郡・区を選択して検索してください。補償名を押すと詳細を確認できます。", "가입내용 조회": "加入内容を照会", "우리 지자체가 조회되지 않으면 어떻게 하나요?": "自治体が検索に出てこない場合は？", "본 서비스는 현재 계약 및 운영 중인 지자체만 조회됩니다. 조회되지 않더라도 미가입을 뜻하지는 않습니다. 접수처가 다를 수 있으므로 해당 지자체로 문의해 주세요.": "本サービスは現在契約・運営中の自治体のみ照会できます。検索結果がなくても未加入とは限りません。受付先が異なる場合があるため、該当自治体にお問い合わせください。", "보험금청구서와 구비서류는 어디서 받나요?": "請求書と必要書類の案内はどこで入手できますか？", "조회 · 청구 안내 화면에서 가입 담보와 보장내용을 확인한 뒤, 「보험금청구서 다운로드」와 「구비서류 안내문 다운로드」를 이용해 주세요.": "照会・請求案内画面で加入補償と内容を確認し、「請求書をダウンロード」「必要書類案内をダウンロード」をご利用ください。", "청구서·구비서류 안내": "請求書・必要書類の案内", "보험금 청구서류는 어떻게 준비하나요?": "ホームページから書類を送れますか？", "「청구서류 준비」에서 담보 조회·조건 확인, 청구서 작성, 구비서류 준비, 제출 순서를 확인하실 수 있습니다.": "「保険金請求書類を送る」でけがをされた方の氏名、連絡先、事故当時の住民登録上の自治体を入力し、請求書と必要書類を添付してください。送信完了の案内が出るまでお待ちください。", "보험금 청구서류 보내기": "保険金請求書類を送る", "서류를 제출하기 전에 무엇을 확인하나요?": "添付できるファイルの種類と上限は？", "사고자와 청구자 정보, 사고일자, 계좌정보를 확인하고 청구서·동의서의 필요한 체크와 서명을 빠짐없이 작성해 주세요. 해당 담보의 구비서류를 준비한 뒤 이메일 또는 팩스로 제출해 주세요.": "写真、PDF、ハングル、Word、Excelなど、ファイル形式を問わず選択できます。最大10件、合計20MBまで添付できます。受信メールのセキュリティ方針により、一部のファイルは遮断される場合があります。", "팩스나 이메일로도 접수할 수 있나요?": "FAXやメールでも提出できますか？", "팩스 0507-774-0662 또는 이메일 simin@siminins.co.kr로 보험금청구서와 구비서류를 보내실 수 있습니다.": "FAX 0507-774-0662 またはメール simin@siminins.co.kr に請求書と必要書類をお送りいただけます。", "제 사고가 청구 대상인지 궁금해요.": "自分の事故が請求対象か知りたいです。", "먼저 사고일자 기준으로 조회한 해당 지자체의 가입 담보 및 보장내용과 사고내용을 비교해 주세요. 확인이 어려우면 카카오상담 또는": "事故日を基準に照会した自治体の補償内容と事故内容を比較してください。不明な場合はKakaoTalk相談、または", "대표번호 1522-3556": "代表番号 1522-3556", "으로 문의해 주세요. 실제 보험금 지급 여부는 가입 담보, 약관 및 보장조건에 따라 달라질 수 있습니다.": "へお問い合わせください。支払可否は加入補償、約款および補償条件によって異なります。", "카카오상담": "KakaoTalk相談", "지자체가 가입한 시민안전보험은 해당 지역 주민이 별도 가입 신청 없이 보장 대상이 됩니다. 보장내용과 조건은 지자체마다 다릅니다.": "自治体が加入した市民安全保険は、その地域の住民が別途申込みなしで対象となります。補償内容と条件は自治体によって異なります。", "사고 당시 주민등록상 주소지를 선택해 주세요.": "事故当時の住民登録上の自治体を選択してください。", "조회되지 않더라도 미가입을 뜻하지는 않습니다. 해당 지자체에 가입 여부와 접수처를 확인해 주세요.": "検索結果がなくても未加入とは限りません。加入状況と受付先を自治体にご確認ください。", "사고를 당하신 분 성명": "事故に遭われた方の氏名", "사고 당시 주민등록상 주소지": "事故当時の住民登録上の自治体", "서류가 담당자 접수 메일로 전송되었습니다. 메일 전송 완료는 보상심사 또는 보험금 지급 확정을 의미하지 않습니다. 추가 확인이 필요하면 카카오상담 또는 대표번호 1522-3556으로 문의해 주세요.": "書類を担当窓口のメールに送信しました。送信完了は審査完了や保険金支払の確定を意味しません。確認が必要な場合はKakaoTalk相談または代表番号1522-3556へお問い合わせください。"});
+  Object.assign(exactChinese,{"자주 묻는 질문": "常见问题", "조회부터 서류 접수까지, 궁금한 내용을 눌러 확인해 주세요.": "从查询保障到提交材料，请点击问题查看说明。", "시민안전보험은 어떻게 가입하나요?": "如何参加市民安全保险？", "가입을 위해 주민등록번호를 제출하거나 별도로 신청하실 필요가 없습니다.": "参保无需提交居民登记号码，也无需另行申请。", "시민안전보험은 지자체가 보험료를 부담하여 주민 전체를 대상으로 가입하는 복지 성격의 보험입니다. 해당 지자체가 시민안전보험에 가입했다면, 그 지역에 주민등록을 둔 주민은 별도 신청 없이 자동으로 가입 대상이 됩니다. 개인이 보험료를 내실 필요도 없습니다.": "市民安全保险是地方政府为全体居民统一投保并承担保费的福利性质保险。如果所在地政府已投保，在该地区登记居住的居民无需另行申请即可自动成为参保对象，个人也无需缴纳保费。", "다만, 보험금을 청구할 때에는 본인 확인과 사고 당시 주소지 확인을 위한 서류가 필요합니다.": "但申请理赔时，需要提交用于核实本人身份及事故发生时登记地址的材料。", "사고 발생 당시 주민등록상 주소지와 해당 지자체의 보험기간이 기준입니다.": "以事故发生时的居民登记地址和该地方政府的保险期间为准。", "보험기간 중 발생한 사고가 해당 지자체의 가입 담보와 보장조건에 해당하면 보험금을 청구하실 수 있습니다. 보험기간과 보장내용은 지자체별·연도별로 다르므로 사고일자를 기준으로 조회해 주세요.": "保险期间内发生的事故符合当地投保项目及保障条件时，可以申请理赔。保险期间与保障内容因地区和年度而异，请按事故日期查询。", "우리 지자체 가입내용 조회": "查询所在地保障", "우리 지자체의 가입내용은 어디서 확인하나요?": "在哪里查询所在地的保障内容？", "「시민안전보험 조회 · 청구 안내」에서 사고일자를 입력하고 시도·시군구를 선택해 조회해 주세요. 조회된 담보명을 누르면 보장내용을 확인할 수 있습니다.": "打开“市民安全保险查询及理赔指南”，输入事故日期，选择市道及市郡区后查询。点击保障项目名称可查看详细内容。", "가입내용 조회": "查询保障", "우리 지자체가 조회되지 않으면 어떻게 하나요?": "查不到所在地怎么办？", "본 서비스는 현재 계약 및 운영 중인 지자체만 조회됩니다. 조회되지 않더라도 미가입을 뜻하지는 않습니다. 접수처가 다를 수 있으므로 해당 지자체로 문의해 주세요.": "本服务仅提供目前签约及运营中的地方政府查询。查不到并不意味着未参保。受理机构可能不同，请咨询当地政府。", "보험금청구서와 구비서류는 어디서 받나요?": "在哪里获取理赔申请表和所需材料清单？", "조회 · 청구 안내 화면에서 가입 담보와 보장내용을 확인한 뒤, 「보험금청구서 다운로드」와 「구비서류 안내문 다운로드」를 이용해 주세요.": "在查询及理赔指南中确认投保项目和保障内容，然后点击“下载理赔申请表”和“下载所需材料指南”。", "청구서·구비서류 안내": "申请表及材料指南", "보험금 청구서류는 어떻게 준비하나요?": "可以通过网站发送材料吗？", "「청구서류 준비」에서 담보 조회·조건 확인, 청구서 작성, 구비서류 준비, 제출 순서를 확인하실 수 있습니다.": "在“发送保险理赔材料”中输入受伤者姓名、联系电话和事故发生时登记居住的地区，并附上申请表及所需材料。请等待发送完成提示。", "보험금 청구서류 보내기": "发送保险理赔材料", "서류를 제출하기 전에 무엇을 확인하나요?": "可以上传哪些文件，数量上限是多少？", "사고자와 청구자 정보, 사고일자, 계좌정보를 확인하고 청구서·동의서의 필요한 체크와 서명을 빠짐없이 작성해 주세요. 해당 담보의 구비서류를 준비한 뒤 이메일 또는 팩스로 제출해 주세요.": "照片、PDF、韩文文档、Word、Excel等文件均可选择，不限制格式。最多10个文件，总计不超过20MB。收件邮箱的安全策略可能拦截部分文件。", "팩스나 이메일로도 접수할 수 있나요?": "可以通过传真或电子邮件提交吗？", "팩스 0507-774-0662 또는 이메일 simin@siminins.co.kr로 보험금청구서와 구비서류를 보내실 수 있습니다.": "可将理赔申请表及所需材料传真至0507-774-0662，或发送至simin@siminins.co.kr。", "제 사고가 청구 대상인지 궁금해요.": "我的事故是否属于理赔范围？", "먼저 사고일자 기준으로 조회한 해당 지자체의 가입 담보 및 보장내용과 사고내용을 비교해 주세요. 확인이 어려우면 카카오상담 또는": "请先将事故情况与按事故日期查询到的当地保障内容进行比较。如有疑问，请通过KakaoTalk咨询或拨打", "대표번호 1522-3556": "总机 1522-3556", "으로 문의해 주세요. 실제 보험금 지급 여부는 가입 담보, 약관 및 보장조건에 따라 달라질 수 있습니다.": "进行咨询。实际是否赔付取决于投保项目、保险条款及保障条件。", "카카오상담": "KakaoTalk咨询", "지자체가 가입한 시민안전보험은 해당 지역 주민이 별도 가입 신청 없이 보장 대상이 됩니다. 보장내용과 조건은 지자체마다 다릅니다.": "地方政府投保的市民安全保险无需居民另行申请。保障内容及条件因地区而异。", "사고 당시 주민등록상 주소지를 선택해 주세요.": "请选择事故发生时居民登记所在的地区。", "조회되지 않더라도 미가입을 뜻하지는 않습니다. 해당 지자체에 가입 여부와 접수처를 확인해 주세요.": "查不到并不意味着未参保。请向当地政府确认参保情况和受理机构。", "사고를 당하신 분 성명": "事故当事人姓名", "사고 당시 주민등록상 주소지": "事故发生时居民登记所在地区", "서류가 담당자 접수 메일로 전송되었습니다. 메일 전송 완료는 보상심사 또는 보험금 지급 확정을 의미하지 않습니다. 추가 확인이 필요하면 카카오상담 또는 대표번호 1522-3556으로 문의해 주세요.": "材料已发送至受理人员邮箱。发送完成不代表审核完成或已获赔付批准。如需进一步确认，请通过KakaoTalk或总机1522-3556咨询。"});
+Object.assign(exactEnglish,{"보낸 서류가 잘 도착했는지 확인 전화를 해야 하나요?": "Do I need to call to confirm that my documents arrived?", "별도로 도착 확인 전화를 하지 않으셔도 됩니다.": "You do not need to make a separate receipt-confirmation call.", "팩스·이메일로 보내신 서류는 담당자가 확인하여 접수 등록한 뒤, 신청서에 기재하신 휴대폰 번호로 접수 완료 문자를 보내드립니다. 미비서류가 있는 경우에는 필요한 서류를 안내하는 문자도 보내드립니다.": "After reviewing and registering documents sent by fax, email or this website, staff send a registration confirmation text to the mobile number on your claim form. If documents are missing, you will also receive a text explaining what to provide.", "서류를 보내신 뒤 1~2일이 지나도 문자를 받지 못하신 경우에만 대표번호 1522-3556으로 문의해 주세요.": "Only contact 1522-3556 if you have not received a text 1–2 days after sending your documents.", "팩스 전송 오류 등으로 서류가 도착하지 않았을 수 있으므로, 이때 수신 여부를 확인해 드립니다.": "A fax transmission error or other delivery issue may have prevented receipt. In that case, we will check whether your documents arrived.", "서류가 담당자 접수 메일로 전송되었습니다. 담당자가 서류를 확인하여 접수 등록하면 신청서에 기재하신 휴대폰 번호로 접수 완료 문자가 발송됩니다. 미비서류가 있으면 보완 안내 문자도 발송되므로 별도로 도착 확인 전화를 하지 않으셔도 됩니다. 서류를 보내신 뒤 1~2일이 지나도 문자를 받지 못하신 경우에만 대표번호 1522-3556으로 문의해 주세요. 서류 전송 완료는 보험금 지급 확정을 의미하지 않습니다.": "Your documents have been sent to the claims inbox. Once staff review and register them, a confirmation text will be sent to the mobile number on your claim form. Missing-document instructions will also be sent by text, so there is no need to call separately to confirm receipt. Only call 1522-3556 if no text arrives 1–2 days after sending. Transmission does not mean payment has been approved.", "담당자가 접수 등록하면 신청서에 기재하신 휴대폰으로 접수 완료 문자가 발송됩니다. 미비서류는 문자로 안내해 드립니다. 별도 확인 전화는 필요 없으며, 서류 발송 후 1~2일이 지나도 문자가 없을 때만 문의해 주세요.": "Once staff register your documents, a confirmation text is sent to the mobile number on your claim form. Missing documents are also notified by text. No separate confirmation call is needed; contact us only if no text arrives 1–2 days after sending."});
+Object.assign(exactJapanese,{"보낸 서류가 잘 도착했는지 확인 전화를 해야 하나요?": "書類が届いたか確認の電話は必要ですか？", "별도로 도착 확인 전화를 하지 않으셔도 됩니다.": "到着確認のために別途お電話いただく必要はありません。", "팩스·이메일로 보내신 서류는 담당자가 확인하여 접수 등록한 뒤, 신청서에 기재하신 휴대폰 번호로 접수 완료 문자를 보내드립니다. 미비서류가 있는 경우에는 필요한 서류를 안내하는 문자도 보내드립니다.": "FAX・メール・ホームページで送られた書類を担当者が確認し受付登録すると、請求書に記載された携帯電話番号へ受付完了のSMSを送信します。不足書類がある場合も、必要書類をSMSでご案内します。", "서류를 보내신 뒤 1~2일이 지나도 문자를 받지 못하신 경우에만 대표번호 1522-3556으로 문의해 주세요.": "送信後1～2日が過ぎてもSMSが届かない場合に限り、代表番号1522-3556へお問い合わせください。", "팩스 전송 오류 등으로 서류가 도착하지 않았을 수 있으므로, 이때 수신 여부를 확인해 드립니다.": "FAX送信エラーなどで書類が届いていない可能性があるため、その際に受信状況を確認します。", "서류가 담당자 접수 메일로 전송되었습니다. 담당자가 서류를 확인하여 접수 등록하면 신청서에 기재하신 휴대폰 번호로 접수 완료 문자가 발송됩니다. 미비서류가 있으면 보완 안내 문자도 발송되므로 별도로 도착 확인 전화를 하지 않으셔도 됩니다. 서류를 보내신 뒤 1~2일이 지나도 문자를 받지 못하신 경우에만 대표번호 1522-3556으로 문의해 주세요. 서류 전송 완료는 보험금 지급 확정을 의미하지 않습니다.": "書類を担当窓口のメールへ送信しました。担当者が確認・受付登録すると、請求書に記載された携帯電話番号へ受付完了のSMSを送信します。不足書類もSMSでご案内するため、別途到着確認のお電話は不要です。送信後1～2日が過ぎてもSMSが届かない場合に限り、1522-3556へお問い合わせください。送信完了は保険金支払の確定を意味しません。", "담당자가 접수 등록하면 신청서에 기재하신 휴대폰으로 접수 완료 문자가 발송됩니다. 미비서류는 문자로 안내해 드립니다. 별도 확인 전화는 필요 없으며, 서류 발송 후 1~2일이 지나도 문자가 없을 때만 문의해 주세요.": "担当者が受付登録すると、請求書記載の携帯電話へ受付完了のSMSを送信します。不足書類もSMSでご案内します。別途確認のお電話は不要です。送信後1～2日が過ぎてもSMSが届かない場合のみお問い合わせください。"});
+Object.assign(exactChinese,{"보낸 서류가 잘 도착했는지 확인 전화를 해야 하나요?": "需要打电话确认材料是否收到吗？", "별도로 도착 확인 전화를 하지 않으셔도 됩니다.": "无需另行打电话确认材料是否送达。", "팩스·이메일로 보내신 서류는 담당자가 확인하여 접수 등록한 뒤, 신청서에 기재하신 휴대폰 번호로 접수 완료 문자를 보내드립니다. 미비서류가 있는 경우에는 필요한 서류를 안내하는 문자도 보내드립니다.": "工作人员核查并登记通过传真、邮件或网站发送的材料后，会向申请表所填手机号发送受理登记完成短信。如有缺失材料，也会通过短信告知需要补交的材料。", "서류를 보내신 뒤 1~2일이 지나도 문자를 받지 못하신 경우에만 대표번호 1522-3556으로 문의해 주세요.": "仅在发送材料后1～2天仍未收到短信时，请拨打总机1522-3556咨询。", "팩스 전송 오류 등으로 서류가 도착하지 않았을 수 있으므로, 이때 수신 여부를 확인해 드립니다.": "传真传输错误等原因可能导致材料未送达，届时我们会核查收件情况。", "서류가 담당자 접수 메일로 전송되었습니다. 담당자가 서류를 확인하여 접수 등록하면 신청서에 기재하신 휴대폰 번호로 접수 완료 문자가 발송됩니다. 미비서류가 있으면 보완 안내 문자도 발송되므로 별도로 도착 확인 전화를 하지 않으셔도 됩니다. 서류를 보내신 뒤 1~2일이 지나도 문자를 받지 못하신 경우에만 대표번호 1522-3556으로 문의해 주세요. 서류 전송 완료는 보험금 지급 확정을 의미하지 않습니다.": "材料已发送至受理邮箱。工作人员核查并登记后，会向申请表所填手机号发送受理登记完成短信。缺失材料也将通过短信告知，因此无需另行致电确认。仅在发送后1～2天仍未收到短信时，请拨打1522-3556。发送完成不代表赔付已获批准。", "담당자가 접수 등록하면 신청서에 기재하신 휴대폰으로 접수 완료 문자가 발송됩니다. 미비서류는 문자로 안내해 드립니다. 별도 확인 전화는 필요 없으며, 서류 발송 후 1~2일이 지나도 문자가 없을 때만 문의해 주세요.": "工作人员登记受理后，会向申请表所填手机号发送受理登记完成短信。缺失材料也会通过短信告知。无需另行致电确认，仅在发送后1～2天仍无短信时咨询。"});
 Object.assign(exactEnglish,{"팩스 0507-774-0662": "Fax: 0507-774-0662", "또는": "or", "이메일 simin@siminins.co.kr": "Email: simin@siminins.co.kr", "로 보험금청구서와 구비서류를 보내실 수 있습니다.": ": You can send your claim form and supporting documents using these contact details."});
 Object.assign(exactJapanese,{"팩스 0507-774-0662": "FAX：0507-774-0662", "또는": "または", "이메일 simin@siminins.co.kr": "メール：simin@siminins.co.kr", "로 보험금청구서와 구비서류를 보내실 수 있습니다.": "へ請求書と必要書類をお送りいただけます。"});
 Object.assign(exactChinese,{"팩스 0507-774-0662": "传真：0507-774-0662", "또는": "或", "이메일 simin@siminins.co.kr": "邮箱：simin@siminins.co.kr", "로 보험금청구서와 구비서류를 보내실 수 있습니다.": "，可通过以上方式提交理赔申请表及所需材料。"});
+Object.assign(exactEnglish,{"내 사고, 청구할 수 있나요?": "Can I make a claim for my accident?", "어떤 담보를 확인해야 할지 모르겠다면": "Not sure which coverage to check?", "사고 상황에 맞춰 관련 보장과 청구 준비를 안내해 드립니다.": "Find relevant coverage and claim preparation steps for your situation.", "제 사고에 어떤 담보를 확인해야 하나요?": "Which coverage should I check for my accident?", "「내 사고, 청구할 수 있나요?」에서 사고 상황을 선택하고 사고일·거주 지역을 조회해 주세요. 관련 가입 담보와 구비서류를 확인하실 수 있습니다.": "Open ‘Can I make a claim for my accident?’, choose what happened, and enter the accident date and registered residence. You can then check relevant benefits and required documents.", "서류를 제출하기 전에 무엇을 확인하나요?": "What should I check before submitting documents?", "사고자와 청구자 정보, 사고일자, 계좌정보를 확인하고 청구서·동의서의 필요한 체크와 서명을 빠짐없이 작성해 주세요. 해당 담보의 구비서류를 준비한 뒤 이메일 또는 팩스로 제출해 주세요.": "Check the injured person's and claimant's details, the accident date and bank details. Complete the required checkboxes and signatures on the claim and consent forms. Prepare the documents for the relevant benefit and submit them by email or fax.", "팩스·이메일로 보내신 서류는 담당자가 확인하여 접수 등록한 뒤, 신청서에 기재하신 휴대폰 번호로 접수 완료 문자를 보내드립니다. 미비서류가 있는 경우에는 필요한 서류를 안내하는 문자도 보내드립니다.": "After staff check and register documents sent by fax or email, a confirmation text is sent to the mobile number on the claim form. Missing-document instructions are also sent by text.", "사고일자": "Accident date", "사고일자 예: 20260501": "Accident date, e.g. 20260501", "시도 선택": "Select province / city", "시군구 선택": "Select municipality / district", "담보 설명 닫기": "Close coverage details", "닫기 ×": "Close ×", "닫기": "Close", "보험금청구서 다운로드": "Download claim form", "구비서류 안내문": "Required-document guide", "PDF 보기": "View PDF", "조회": "Search", "조회 자료를 불러오는 중입니다.": "Loading information…", "전화 연결이 어려우시면 카카오톡 상담을 이용해 주세요.": "This translation explains the claim procedure. Phone and KakaoTalk consultations are available in Korean only.", "준비한 서류를 이메일 또는 팩스로 제출합니다.": "Submit the prepared documents by email or fax.", "메인": "Home", "유니온인스플러스 첫 화면": "Union Ins Plus home", "대표번호 1522-3556 전화 연결": "Call 1522-3556 (Korean only)", "회사 안내": "Company information", "주요 서비스 바로가기": "Main services", "(주)유니온인스플러스 | 대표번호": "Union Ins Plus Co., Ltd. | Main number", "사고일자를 기준으로 해당 지자체의 가입 담보와 보장내용을 조회해 주세요. 사고에 해당하는 담보를 클릭하면 구비서류 안내문을 다운로드하실 수 있습니다.": "Search the municipality’s coverage using the accident date. Open the relevant benefit to download its required-document guide.", "내 사고에 맞는 보장 찾기": "Find coverage for my accident", "청구서류 준비": "Prepare claim documents", "청구서류 준비 안내": "Claim preparation guide", "보험금청구서와 필요한 구비서류를 준비합니다.": "Prepare the claim form and required supporting documents.", "청구서 작성부터 구비서류 준비·제출까지 순서대로 확인하세요.": "Follow the steps to complete the claim form, prepare documents and submit them.", "보험금 청구서류는 어떻게 준비하나요?": "How do I prepare claim documents?", "「청구서류 준비」에서 담보 조회·조건 확인, 청구서 작성, 구비서류 준비, 제출 순서를 확인하실 수 있습니다.": "Open “Prepare claim documents” for the steps to check benefits and conditions, complete the claim form, gather documents and submit them.", "전화 상담": "Call (Korean only)", "카카오톡 상담": "KakaoTalk (Korean only)", "카카오상담(클릭)": "KakaoTalk (Korean only)", "궁금한 점을 빠르게 상담받으세요.": "Consultations are available in Korean only.", "대표번호:": "Phone (Korean only):"});
+Object.assign(exactJapanese,{"내 사고, 청구할 수 있나요?": "この事故は保険金を請求できますか？", "어떤 담보를 확인해야 할지 모르겠다면": "どの補償を確認すればよいか分からない場合", "사고 상황에 맞춰 관련 보장과 청구 준비를 안내해 드립니다.": "事故の状況に合わせて、関連する補償と請求の準備をご案内します。", "제 사고에 어떤 담보를 확인해야 하나요?": "この事故ではどの補償を確認すればよいですか？", "「내 사고, 청구할 수 있나요?」에서 사고 상황을 선택하고 사고일·거주 지역을 조회해 주세요. 관련 가입 담보와 구비서류를 확인하실 수 있습니다.": "「この事故は保険金を請求できますか？」で事故の状況を選び、事故日と当時の住所地を照会してください。関連する加入補償と必要書類を確認できます。", "서류를 제출하기 전에 무엇을 확인하나요?": "書類の提出前に何を確認しますか？", "사고자와 청구자 정보, 사고일자, 계좌정보를 확인하고 청구서·동의서의 필요한 체크와 서명을 빠짐없이 작성해 주세요. 해당 담보의 구비서류를 준비한 뒤 이메일 또는 팩스로 제출해 주세요.": "事故当事者と請求者の情報、事故日、口座情報を確認し、請求書・同意書の必要なチェックと署名を漏れなく記入してください。補償に応じた書類を準備し、メールまたはFAXでご提出ください。", "팩스·이메일로 보내신 서류는 담당자가 확인하여 접수 등록한 뒤, 신청서에 기재하신 휴대폰 번호로 접수 완료 문자를 보내드립니다. 미비서류가 있는 경우에는 필요한 서류를 안내하는 문자도 보내드립니다.": "FAX・メールで送られた書類を担当者が確認・受付登録した後、請求書記載の携帯電話へ受付完了のSMSを送信します。不足書類がある場合もSMSでご案内します。", "사고일자": "事故日", "사고일자 예: 20260501": "事故日（例：20260501）", "시도 선택": "市・道を選択", "시군구 선택": "市・郡・区を選択", "담보 설명 닫기": "補償説明を閉じる", "닫기 ×": "閉じる ×", "닫기": "閉じる", "보험금청구서 다운로드": "保険金請求書をダウンロード", "구비서류 안내문": "必要書類の案内", "PDF 보기": "PDFを見る", "조회": "照会", "조회 자료를 불러오는 중입니다.": "資料を読み込んでいます。", "전화 연결이 어려우시면 카카오톡 상담을 이용해 주세요.": "外国語の表示は請求手続きのご案内です。電話・KakaoTalkでのご相談は韓国語のみ対応しています。", "준비한 서류를 이메일 또는 팩스로 제출합니다.": "準備した書類をメールまたはFAXで提出します。", "메인": "ホーム", "유니온인스플러스 첫 화면": "ユニオンインスプラス ホーム", "대표번호 1522-3556 전화 연결": "1522-3556に電話する（韓国語のみ）", "회사 안내": "会社案内", "주요 서비스 바로가기": "主なサービス", "(주)유니온인스플러스 | 대표번호": "ユニオンインスプラス | 代表電話", "사고일자를 기준으로 해당 지자체의 가입 담보와 보장내용을 조회해 주세요. 사고에 해당하는 담보를 클릭하면 구비서류 안내문을 다운로드하실 수 있습니다.": "事故日を基準に自治体の加入補償と補償内容を照会してください。該当する補償を開くと、必要書類の案内をダウンロードできます。", "내 사고에 맞는 보장 찾기": "事故に合う補償を探す", "청구서류 준비": "請求書類の準備", "청구서류 준비 안내": "請求書類の準備案内", "보험금청구서와 필요한 구비서류를 준비합니다.": "保険金請求書と必要書類を準備します。", "청구서 작성부터 구비서류 준비·제출까지 순서대로 확인하세요.": "請求書の記入から必要書類の準備・提出まで、順番に確認してください。", "보험금 청구서류는 어떻게 준비하나요?": "請求書類はどのように準備しますか？", "「청구서류 준비」에서 담보 조회·조건 확인, 청구서 작성, 구비서류 준비, 제출 순서를 확인하실 수 있습니다.": "「請求書類の準備」で、補償と条件の確認、請求書の記入、必要書類の準備、提出の順序をご確認いただけます。", "전화 상담": "電話相談（韓国語のみ）", "카카오톡 상담": "KakaoTalk相談（韓国語のみ）", "카카오상담(클릭)": "KakaoTalk相談（韓国語のみ）", "궁금한 점을 빠르게 상담받으세요.": "ご相談は韓国語のみ対応しています。", "대표번호:": "電話（韓国語のみ）："});
+Object.assign(exactChinese,{"내 사고, 청구할 수 있나요?": "我的事故可以申请理赔吗？", "어떤 담보를 확인해야 할지 모르겠다면": "不确定该查看哪些保障？", "사고 상황에 맞춰 관련 보장과 청구 준비를 안내해 드립니다.": "按事故情况查看相关保障和理赔准备步骤。", "제 사고에 어떤 담보를 확인해야 하나요?": "我的事故应该查看哪些保障？", "「내 사고, 청구할 수 있나요?」에서 사고 상황을 선택하고 사고일·거주 지역을 조회해 주세요. 관련 가입 담보와 구비서류를 확인하실 수 있습니다.": "打开“我的事故可以申请理赔吗？”，选择事故情况，并查询事故日期及当时居民登记所在地区，即可查看相关参保项目及所需材料。", "서류를 제출하기 전에 무엇을 확인하나요?": "提交材料前应确认什么？", "사고자와 청구자 정보, 사고일자, 계좌정보를 확인하고 청구서·동의서의 필요한 체크와 서명을 빠짐없이 작성해 주세요. 해당 담보의 구비서류를 준비한 뒤 이메일 또는 팩스로 제출해 주세요.": "请核对事故当事人与申请人的信息、事故日期及银行账户，并完整填写申请表与同意书所需的勾选项和签名。按相关保障准备材料后，通过邮件或传真提交。", "팩스·이메일로 보내신 서류는 담당자가 확인하여 접수 등록한 뒤, 신청서에 기재하신 휴대폰 번호로 접수 완료 문자를 보내드립니다. 미비서류가 있는 경우에는 필요한 서류를 안내하는 문자도 보내드립니다.": "工作人员核对并登记通过传真或邮件发送的材料后，会向申请表所填手机号发送受理完成短信。如有缺失材料，也会通过短信告知。", "사고일자": "事故日期", "사고일자 예: 20260501": "事故日期，例如20260501", "시도 선택": "选择市／道", "시군구 선택": "选择市／郡／区", "담보 설명 닫기": "关闭保障说明", "닫기 ×": "关闭 ×", "닫기": "关闭", "보험금청구서 다운로드": "下载保险金申请表", "구비서류 안내문": "所需材料指南", "PDF 보기": "查看PDF", "조회": "查询", "조회 자료를 불러오는 중입니다.": "正在加载资料。", "전화 연결이 어려우시면 카카오톡 상담을 이용해 주세요.": "外语页面仅用于说明理赔流程。电话和KakaoTalk咨询仅提供韩语服务。", "준비한 서류를 이메일 또는 팩스로 제출합니다.": "通过邮件或传真提交准备好的材料。", "메인": "首页", "유니온인스플러스 첫 화면": "优联保险服务首页", "대표번호 1522-3556 전화 연결": "拨打1522-3556（仅限韩语）", "회사 안내": "公司信息", "주요 서비스 바로가기": "主要服务", "(주)유니온인스플러스 | 대표번호": "优联保险服务 | 总机", "사고일자를 기준으로 해당 지자체의 가입 담보와 보장내용을 조회해 주세요. 사고에 해당하는 담보를 클릭하면 구비서류 안내문을 다운로드하실 수 있습니다.": "请按事故日期查询当地政府的参保项目及保障内容。展开相关保障项目即可下载所需材料指南。", "내 사고에 맞는 보장 찾기": "查找与事故相关的保障", "청구서류 준비": "准备理赔材料", "청구서류 준비 안내": "理赔材料准备指南", "보험금청구서와 필요한 구비서류를 준비합니다.": "准备保险金申请表及所需材料。", "청구서 작성부터 구비서류 준비·제출까지 순서대로 확인하세요.": "按步骤查看申请表填写、材料准备及提交方法。", "보험금 청구서류는 어떻게 준비하나요?": "如何准备保险金理赔材料？", "「청구서류 준비」에서 담보 조회·조건 확인, 청구서 작성, 구비서류 준비, 제출 순서를 확인하실 수 있습니다.": "在“准备理赔材料”中，可按顺序了解保障及条件查询、申请表填写、所需材料准备和提交方法。", "전화 상담": "电话咨询（仅限韩语）", "카카오톡 상담": "KakaoTalk咨询（仅限韩语）", "카카오상담(클릭)": "KakaoTalk咨询（仅限韩语）", "궁금한 점을 빠르게 상담받으세요.": "咨询仅提供韩语服务。", "대표번호:": "电话（仅限韩语）："});
   const originalText = new WeakMap();
+  const originalAttributes = new WeakMap();
   let currentLanguage = "ko";
-  const skipParent = el => el && /^(SCRIPT|STYLE|NOSCRIPT)$/.test(el.nodeName);
+  const skipParent = el => el && (/^(SCRIPT|STYLE|NOSCRIPT)$/.test(el.nodeName) || !!el.closest("[data-ag-managed],[translate=\"no\"]"));
   const trimParts = value => {
     const m = String(value).match(/^(\s*)([\s\S]*?)(\s*)$/);
     return {before:m[1], core:m[2], after:m[3]};
@@ -2286,11 +2293,22 @@ Object.assign(exactChinese,{"팩스 0507-774-0662": "传真：0507-774-0662", "�
   function translateTree(root){
     if(!root) return;
     if(root.nodeType === Node.TEXT_NODE){ translateNode(root); return; }
+    if(root.nodeType === Node.ELEMENT_NODE && skipParent(root))return;
     const walker = document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
     let n; while((n=walker.nextNode())) translateNode(n);
+    const elements = root.querySelectorAll ? [root,...root.querySelectorAll('[placeholder],[aria-label],[title]')] : [];
+    for(const el of elements){
+      if(skipParent(el))continue;
+      let originals=originalAttributes.get(el);if(!originals){originals={};originalAttributes.set(el,originals);}
+      for(const key of ['placeholder','aria-label','title'])if(el.hasAttribute(key)){
+        if(!(key in originals))originals[key]=el.getAttribute(key);
+        const v=originals[key];el.setAttribute(key,currentLanguage==='ko'?v:currentLanguage==='en'?englishFor(v):currentLanguage==='zh'?chineseFor(v):japaneseFor(v));
+      }
+    }
     document.title = currentLanguage === "ko" ? "(주)유니온인스플러스" : "Union Ins Plus";
   }
 
+  window.refreshSiteTranslations = translateTree;
   window.setSiteLanguage = function(lang){
     currentLanguage = ["en","zh","ja"].includes(lang) ? lang : "ko";
     document.documentElement.lang = currentLanguage === "zh" ? "zh-CN" : currentLanguage;
@@ -2300,6 +2318,7 @@ Object.assign(exactChinese,{"팩스 0507-774-0662": "传真：0507-774-0662", "�
     document.getElementById("langJa")?.classList.toggle("active",currentLanguage === "ja");
     translateTree(document.body);
     try{ localStorage.setItem("unioninsplus_language",currentLanguage); }catch(e){}
+    window.dispatchEvent(new CustomEvent("site-language-change",{detail:{language:currentLanguage}}));
   };
 
   const nativeAlert = window.alert.bind(window);
@@ -2321,98 +2340,7 @@ Object.assign(exactChinese,{"팩스 0507-774-0662": "传真：0507-774-0662", "�
 </script>
 
 
-<style>
-#claimUploadDialog{width:min(640px,94vw);max-height:90vh;overflow:auto;border:0;border-radius:18px;padding:26px;color:#172b48;box-shadow:0 18px 70px #0004}#claimUploadDialog::backdrop{background:#152238aa}#claimUploadDialog h2{margin:0;font-size:25px}#claimUploadDialog p{line-height:1.65}#claimUploadDialog .cu-head{display:flex;justify-content:space-between;align-items:center;gap:15px}#claimUploadDialog label{display:block;margin:15px 0 6px;font-weight:700}#claimUploadDialog input,#claimUploadDialog textarea{width:100%;padding:12px;border:1px solid #bac9d8;border-radius:8px;font:inherit;background:white;color:#172b48}#claimUploadDialog .cu-close{background:#edf1f5;border:0;border-radius:6px;padding:8px 12px;cursor:pointer}#claimUploadDialog .cu-info{background:#fff6dd;padding:14px;border-radius:8px}#claimUploadDialog .cu-submit{width:100%;margin-top:20px;padding:15px;border:0;border-radius:8px;font-size:17px;background:#7b8794;color:white}#claimUploadDialog ul{padding-left:22px;overflow-wrap:anywhere}#claimUploadDialog .cu-hint{font-size:14px;color:#51647a}
-</style>
-<dialog id="claimUploadDialog" aria-labelledby="claimUploadTitle">
-<div class="cu-head"><h2 id="claimUploadTitle">보험금 청구서류 보내기</h2><button type="button" class="cu-close" id="claimUploadClose" aria-label="닫기">✕</button></div>
-<p>보험금청구서와 구비서류를 첨부해 주세요. 모든 파일 형식을 선택할 수 있습니다.</p>
-<p class="cu-info">첨부하신 서류는 담당자 접수 메일로 전달됩니다. 전송 완료 안내가 나올 때까지 기다려 주세요.</p><p class="cu-hint">담당자가 접수 등록하면 신청서에 기재하신 휴대폰으로 접수 완료 문자가 발송됩니다. 미비서류는 문자로 안내해 드립니다. 별도 확인 전화는 필요 없으며, 서류 발송 후 1~2일이 지나도 문자가 없을 때만 문의해 주세요.</p>
-<form id="claimUploadForm"><div class="cu-person-fields">
-<label for="cuName">사고를 당하신 분 성명</label><input id="cuName" name="insured_name" autocomplete="off" maxlength="50" placeholder="다치신 분의 성명" required>
-<label for="cuPhone">연락처</label><input id="cuPhone" name="phone" type="tel" inputmode="tel" autocomplete="off" maxlength="20" placeholder="010-0000-0000" required>
-<label for="cuCity">사고 당시 주민등록상 주소지</label><input id="cuCity" name="municipality" autocomplete="off" maxlength="80" placeholder="예: 경기도 남양주시" required>
-</div><div class="cu-document-fields"><label for="cuFiles">청구서·구비서류 첨부</label><input id="cuFiles" name="documents[]" type="file" required multiple>
-<p class="cu-hint">파일 종류에 제한 없이 여러 개 선택할 수 있습니다. 최대 10개, 합계 20MB까지 첨부 가능합니다. 수신 메일의 보안 정책에 따라 일부 파일은 차단될 수 있습니다.</p>
-<ul id="cuFileList" aria-live="polite"></ul><p id="cuFileError" role="alert" style="color:#b91c1c"></p>
-<label for="cuMemo">전달사항 (선택)</label><textarea id="cuMemo" name="memo" rows="3" maxlength="1000" placeholder="추가로 전달할 내용을 적어주세요."></textarea>
-</div><input name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="display:none"><button class="cu-submit" type="submit" style="background:#174d83;cursor:pointer">서류 보내기</button>
-</form></dialog>
-<script id="claim-phone-auto-format">
-(function(){
- const phone=document.getElementById('cuPhone');
- if(!phone)return;
- function digits(value){return String(value||'').normalize('NFKC').replace(/\D/g,'');}
- function format(value){
-  const d=digits(value);
-  // 국내 번호만 표시 정리하며, 긴 번호는 잘라내지 않음.
-  if(!d.startsWith('0')||d.length>11)return d;
-  const head=d.startsWith('02')?2:3;
-  if(d.length<=head)return d;
-  if(d.length<=head+3)return d.slice(0,head)+'-'+d.slice(head);
-  const mid=d.length>head+7?4:3;
-  return d.slice(0,head)+'-'+d.slice(head,head+mid)+'-'+d.slice(head+mid);
- }
- function update(){
-  const before=phone.value,start=phone.selectionStart,end=phone.selectionEnd;
-  const a=start===null?null:digits(before.slice(0,start)).length,b=end===null?null:digits(before.slice(0,end)).length;
-  const next=format(before);if(next===before)return;
-  phone.value=next;
-  function position(count){if(count===0)return 0;let seen=0;for(let i=0;i<next.length;i++){if(/\d/.test(next[i])&&++seen===count)return i+1;}return next.length;}
-  if(a!==null&&document.activeElement===phone)phone.setSelectionRange(position(a),position(b));
- }
- phone.addEventListener('beforeinput',function(event){
-  const p=phone.selectionStart;if(p===null||p!==phone.selectionEnd)return;
-  if(event.inputType==='deleteContentBackward'&&p>1&&phone.value[p-1]==='-'){
-   event.preventDefault();phone.setRangeText('',p-2,p,'end');update();
-  }else if(event.inputType==='deleteContentForward'&&phone.value[p]==='-'){
-   event.preventDefault();phone.setRangeText('',p,p+2,'end');update();
-  }
- });
- phone.addEventListener('input',update);phone.addEventListener('blur',update);
- const form=document.getElementById('claimUploadForm');if(form)form.addEventListener('submit',update,true);
- update();
-})();
-</script>
-<script>
-(function(){
-const dialog=document.getElementById('claimUploadDialog'),files=document.getElementById('cuFiles'),list=document.getElementById('cuFileList'),error=document.getElementById('cuFileError');
-const claimIntakeUrl='https://wjdbs1.gabia.io/unioninsplus.html#claimUploadOpen';
-const onClaimHost=location.origin==='https://wjdbs1.gabia.io';
-function openClaimFromLink(){
- if(onClaimHost && location.hash==='#claimUploadOpen' && !dialog.open)dialog.showModal();
-}
-window.addEventListener('hashchange',openClaimFromLink);
-openClaimFromLink();
-document.getElementById('claimUploadOpen').addEventListener('click',()=>{
- if(!onClaimHost){location.assign(claimIntakeUrl);return;}
- dialog.showModal();
-});
-document.getElementById('claimUploadClose').addEventListener('click',()=>dialog.close());
-document.getElementById('claimUploadForm').addEventListener('submit',async event=>{
- event.preventDefault();
- if(!onClaimHost){location.assign(claimIntakeUrl);return;}
- const form=event.currentTarget,button=form.querySelector('[type="submit"]');
- if(button.disabled)return;
- error.textContent='';
- if(location.protocol!=='https:'){error.textContent='파일질러로 업로드한 뒤 HTTPS 홈페이지에서 이용해 주세요.';return;}
- if(!files.files.length){error.textContent='첨부파일을 선택해 주세요.';return;}
- button.disabled=true;button.textContent='전송 중…';
- try{
-  const session=await fetch('/claim/send.php',{credentials:'same-origin',cache:'no-store'});
-  const auth=await session.json();if(!session.ok||!auth.token)throw new Error(auth.message||'메일 연결을 확인해 주세요.');
-  const data=new FormData(form);data.append('token',auth.token);
-  const response=await fetch('/claim/send.php',{method:'POST',body:data,credentials:'same-origin'});
-  const result=await response.json();if(!response.ok||!result.ok)throw new Error(result.message||'메일 전송에 실패했습니다.');
-  form.reset();list.replaceChildren();alert("서류가 정상적으로 전송되었습니다.\n담당자 확인 후 접수·미비서류 안내 문자를 보내드립니다.\n1~2일이 지나도 문자가 없을 때만 문의해 주세요.");dialog.close();
- }catch(e){error.textContent=e instanceof SyntaxError?'메일 연결 파일 또는 서버 설정을 확인해 주세요.':(e.message||'연결이 끊겼습니다. 담당자에게 수신 여부를 확인해 주세요.');}
- finally{button.disabled=false;button.textContent='서류 보내기';}
-});
-files.addEventListener('change',()=>{list.replaceChildren();error.textContent='';const selected=Array.from(files.files);const total=selected.reduce((sum,file)=>sum+file.size,0);if(selected.length>10||total>20*1024*1024){error.textContent='첨부는 최대 10개, 합계 20MB까지 가능합니다.';files.value='';return;}selected.forEach(file=>{const row=document.createElement('li');row.textContent=file.name+' ('+(file.size/1024/1024).toFixed(2)+' MB)';list.append(row)});});
-})();
-</script>
-
-
+<dialog id="accidentGuideDialog" data-ag-managed aria-labelledby="accidentGuideTitle"></dialog>
 <style id="premium-claim-windows">
 .cg-overlay{background:rgba(42,34,28,.68);backdrop-filter:blur(5px);padding:28px 20px}
 .cg-modal{width:min(1080px,100%);border:1px solid #d9cbbb;border-radius:24px;background:#faf7f1;box-shadow:0 28px 90px #21170c55}
@@ -2867,5 +2795,509 @@ html:not([lang="ko"]) .premium-header .company-side-menu a[href="#faq"]{white-sp
   }
 }
 </style>
+
+<!-- Citizen claim preparation guide · 2026-11-18: step-by-step instructions. -->
+<style id="accident-guide-style">#accidentGuideDialog{width:min(1000px,calc(100vw - 32px));max-height:calc(100dvh - 40px);padding:0;border:1px solid #d5c6b2;border-radius:20px;background:#faf7f1;color:#342f28;box-shadow:0 24px 100px #30241955;overflow:auto;font-family:inherit}#accidentGuideDialog::backdrop{background:#28291f91;backdrop-filter:blur(4px)}
+#accidentGuideDialog *{box-sizing:border-box}#accidentGuideDialog button,#accidentGuideDialog input,#accidentGuideDialog select{font:inherit}#accidentGuideDialog button,#accidentGuideDialog a{touch-action:manipulation}#accidentGuideDialog :focus-visible{outline:3px solid #718165;outline-offset:3px}
+.ag-head{padding:26px 32px 22px;background:#f0e8dc;border-bottom:1px solid #dacdbb;position:relative}.ag-eyebrow{font-size:11px;letter-spacing:1.2px;color:#657057;font-weight:750;margin:0 0 12px}.ag-head h2{font-family:inherit;font-size:27px;line-height:1.35;margin:0 44px 10px 0;color:#25372e;letter-spacing:-.7px}.ag-head p.ag-sub{margin:0;color:#6c6356;font-size:14px;line-height:1.6;max-width:760px}.ag-close{position:absolute;right:22px;top:20px;border:1px solid #c7b9a4;border-radius:50%;width:34px;height:34px;background:transparent;color:#594a3c;font-size:24px!important;cursor:pointer}.ag-lang{display:flex;gap:6px;margin-top:15px}.ag-lang button{padding:5px 9px;border:1px solid transparent;border-radius:5px;background:transparent;color:#716657;cursor:pointer;font-size:12px!important}.ag-lang button[aria-pressed=true]{background:#fff9ee;border-color:#c0ad8e;color:#3c503e;font-weight:700}
+.ag-steps{display:flex;list-style:none;padding:17px 32px;margin:0;border-bottom:1px solid #e5dacb;gap:24px;background:#fdfbf7}.ag-steps li{display:flex;align-items:center;gap:8px;font-size:13px;color:#857d71}.ag-steps span{display:grid;place-items:center;width:24px;height:24px;border:1px solid #c9c2b6;border-radius:50%;font-size:12px}.ag-steps [aria-current=step]{color:#405b43;font-weight:700}.ag-steps [aria-current=step] span{background:#51694b;border-color:#51694b;color:#fff}
+.ag-body{padding:26px 32px}.ag-body h3{margin:0 0 8px;font-size:21px;letter-spacing:-.4px;color:#343e31}.ag-muted{margin:0 0 20px;color:#766e62;font-size:14px;line-height:1.7}.ag-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.ag-choice{display:flex;align-items:center;gap:16px;text-align:left;padding:18px 16px;border:1px solid #ddd0bd;background:#fffdf9;border-radius:12px;color:#453a30;min-height:88px;cursor:pointer;transition:background .15s,border-color .15s}.ag-choice:hover{background:#f0f3e9;border-color:#8d9a7e}.ag-choice svg{width:28px;height:28px;flex-shrink:0;stroke:#617354;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.ag-choice strong{display:block;font-size:15px;line-height:1.5}.ag-choice small{display:block;margin-top:4px;font-size:12px;color:#837565;line-height:1.5}.ag-choice .ag-arrow{margin-left:auto;color:#9b8b75;font-size:20px}
+.ag-selected{padding:12px 15px;border-radius:8px;background:#edf1e8;color:#485d42;font-size:14px;margin:16px 0 22px;display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap}.ag-link{background:none;border:0;padding:4px 0;color:#53674a;text-decoration:underline;cursor:pointer;font-size:13px!important}.ag-form{display:grid;grid-template-columns:1fr 1fr;gap:18px}.ag-field:first-child{grid-column:1/-1;max-width:350px}.ag-field label{display:block;font-weight:700;font-size:14px;margin-bottom:8px}.ag-field input,.ag-field select{display:block;width:100%;height:48px;border:1px solid #cdbda7;background:#fff;border-radius:7px;padding:10px 12px;color:#44382d;min-width:0}.ag-error{color:#964728;font-size:14px;line-height:1.7;margin-top:16px}.ag-status{font-size:14px;color:#76644e;line-height:1.7}.ag-actions{display:flex;gap:12px;margin-top:24px;flex-wrap:wrap}.ag-primary,.ag-secondary{display:inline-flex;align-items:center;justify-content:center;padding:13px 21px;text-decoration:none;border-radius:7px;font-size:14px;font-weight:700;cursor:pointer;min-height:46px;line-height:1.5}.ag-primary{background:#51664a;color:#fff;border:1px solid #51664a}.ag-primary:hover{background:#3c5137}.ag-primary:disabled{opacity:.5;cursor:wait}.ag-secondary{background:#fffdf9;color:#584936;border:1px solid #c5b397}.ag-summary{padding:14px 16px;background:#eee7da;border-radius:9px;font-size:13px;color:#635744;line-height:1.9;margin:18px 0}.ag-notice{border-left:3px solid #a38a62;padding:2px 0 2px 12px;font-size:13px;line-height:1.7;color:#78684f;margin:20px 0}.ag-results-title{font-size:15px!important;margin:24px 0 12px!important}.ag-coverage-content{padding:16px 18px;font-size:14px;line-height:1.8}.ag-coverage-content p{margin:0 0 12px}.ag-official{padding:10px 12px;background:#f5f1e9;margin:12px 0;font-size:12px;color:#786d5b}.ag-official summary{cursor:pointer}.ag-official pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}.ag-docs a{display:block;color:#4a6543;font-weight:600;margin:8px 0;text-underline-offset:3px}.ag-all{margin-top:20px}.ag-all>summary{font-weight:700;cursor:pointer;color:#665742;padding:12px 0}.ag-prepare{background:#f0e7d8;border:1px solid #deceb6;border-radius:12px;padding:20px;margin-top:26px}.ag-prepare h4{margin:0 0 8px;font-size:17px}.ag-prepare p{font-size:14px;line-height:1.7;color:#6d5d48;margin:0 0 16px}.ag-contact-details{font-size:14px;line-height:2.1;margin-top:15px;overflow-wrap:anywhere}.ag-contact-details a{color:inherit}.ag-contracts{display:grid;gap:10px;margin-top:18px}.ag-contracts button{text-align:left}.ag-contact{padding:20px 32px 24px;border-top:1px solid #ded3c3;background:#f3ecdf}.ag-contact h4{font-size:15px;margin:0 0 12px}.ag-contact-buttons{display:grid;grid-template-columns:1fr 1fr;gap:12px}.ag-contact-buttons a{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;min-height:48px;border:1px solid #b8a78a;border-radius:8px;padding:11px 14px;text-decoration:none;font-size:14px;font-weight:700;color:#504332;background:#fffaf0}.ag-contact-buttons .ag-kakao{background:#f8e8a6;border-color:#d3be76;color:#4e4423}.ag-contact p{margin:12px 0 0;font-size:12px;line-height:1.6;color:#7b705e}.ag-reload{border:0;background:none;text-decoration:underline;cursor:pointer;color:#65744f;padding:4px}
+@media(max-width:620px){#accidentGuideDialog{width:calc(100vw - 16px);max-height:calc(100dvh - 16px);border-radius:14px}.ag-head{padding:22px 18px 18px}.ag-head h2{font-size:22px}.ag-close{right:13px;top:14px}.ag-head p.ag-sub{font-size:13px}.ag-steps{padding:14px 18px;gap:12px;justify-content:space-between}.ag-steps li{font-size:11px;gap:5px}.ag-steps span{width:21px;height:21px}.ag-body{padding:22px 18px}.ag-body h3{font-size:19px}.ag-grid{grid-template-columns:1fr}.ag-choice{min-height:78px;padding:15px;gap:14px}.ag-contact{padding:18px}.ag-contact-buttons{gap:8px}.ag-contact-buttons a{font-size:12px;padding:10px 6px}.ag-form{grid-template-columns:1fr}.ag-field:first-child{max-width:none}.ag-primary{flex:1}.ag-selected{font-size:13px}.ag-actions{gap:8px}}
+
+/* Shared policy text: preserve each registered bullet and readable section spacing. */
+:is(#accidentGuideDialog,#agCoverageDialog) .ag-coverage-content h4{font-size:15px;line-height:1.6;margin:0 0 10px;color:#344c43;}
+:is(#accidentGuideDialog,#agCoverageDialog) .citizen-cgl-content{white-space:pre-line;word-break:keep-all;overflow-wrap:anywhere;}
+
+/* A selected coverage occupies its own dialog; the list stays in place beneath it. */
+.ag-coverage-choice{display:flex;justify-content:space-between;align-items:center;gap:16px;width:100%;margin:0 0 10px;padding:16px 18px;border:1px solid #d9cdbb;border-radius:10px;background:#fffdf9;color:#4c493b;font:inherit;font-size:15px;font-weight:700;line-height:1.6;text-align:left;cursor:pointer;overflow-wrap:anywhere;}
+.ag-coverage-choice:hover{background:#f0f2e8;border-color:#99a38b;}.ag-coverage-choice>span:last-child{font-size:22px;flex-shrink:0;color:#7c856e;}
+#accidentGuideDialog.ag-detail-open{visibility:hidden;}
+#agCoverageDialog{position:fixed;inset:0;width:min(880px,calc(100vw - 32px));max-height:calc(100dvh - 40px);margin:auto;padding:0;border:1px solid #cbbba4;border-radius:16px;background:#fffdf9;box-shadow:0 24px 90px #21170c55;overflow:hidden;color:#342f28;font-family:inherit;}
+#agCoverageDialog[open]{display:flex;flex-direction:column;}#agCoverageDialog::backdrop{background:#f4efe6eF;backdrop-filter:blur(6px);}
+#agCoverageDialog *{box-sizing:border-box;}#agCoverageDialog :focus-visible{outline:3px solid #718165;outline-offset:3px;}
+.ag-detail-head{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-shrink:0;padding:18px 22px;background:#f0e8dc;border-bottom:1px solid #d9cdbb;}
+.ag-detail-head h3{margin:0;color:#344c43;font-size:20px;font-weight:750;line-height:1.5;overflow-wrap:anywhere;}
+.ag-detail-close{flex-shrink:0;padding:9px 13px;border:1px solid #bca98d;border-radius:7px;background:#fffdf9;color:#493c31;font:inherit;font-size:14px;font-weight:700;cursor:pointer;}
+.ag-detail-scroll{min-height:0;overflow-y:auto;overscroll-behavior:contain;}.ag-detail-scroll .ag-coverage-content{padding:22px;}
+.ag-detail-foot{display:flex;justify-content:flex-end;flex-shrink:0;padding:12px 22px;border-top:1px solid #ded3c3;background:#faf7f1;}.ag-detail-foot button{font:inherit;font-size:14px;}
+@media(max-width:620px){#agCoverageDialog{width:calc(100vw - 16px);max-height:calc(100dvh - 16px);border-radius:12px;}.ag-detail-head{padding:15px;gap:12px;}.ag-detail-head h3{font-size:17px;}.ag-detail-close{padding:8px 10px;}.ag-detail-scroll .ag-coverage-content{padding:17px 15px;}.ag-detail-foot{padding:10px 15px;}.ag-detail-foot button{width:100%;}.ag-coverage-choice{font-size:14px;padding:14px;}}
+
+#agCoverageDialog section{padding:0;margin:0;}
+
+/* Sixteen compact choices; readable two-column choices on phones. */
+.ag-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;}
+.ag-choice{position:relative;align-items:flex-start;padding:14px 12px;gap:9px;min-height:105px;}
+.ag-choice svg{width:22px;height:22px;margin-top:2px;stroke-width:1.5;}
+.ag-choice strong{font-size:14px;line-height:1.55;word-break:keep-all;overflow-wrap:anywhere;}
+.ag-choice small{font-size:11px;line-height:1.55;margin-top:5px;}
+.ag-choice .ag-arrow{display:none;}
+.ag-scenario{padding:20px;background:#edf1e8;border:1px solid #d4ddcb;border-radius:12px;margin:20px 0;color:#3f513a;}
+.ag-scenario h4{font-size:17px;margin:0 0 12px;}
+.ag-scenario ul{margin:0;padding-left:20px;}.ag-scenario li{font-size:14px;line-height:1.85;margin:7px 0;}
+.ag-policy-evidence{margin:14px 0 0;padding:14px;background:#fffdf8;border:1px solid #d8d9ca;border-radius:8px;color:#554b3d;font-size:13px;line-height:1.8;}
+.ag-policy-evidence summary{cursor:pointer;font-weight:700;}
+.ag-policy-evidence p{margin:7px 0;}
+.ag-policy-evidence blockquote{white-space:pre-line;overflow-wrap:anywhere;margin:10px 0 0;border-left:2px solid #acb59b;padding-left:12px;font-size:12px;color:#6a604f;}
+.ag-coverage-choice strong{display:block;}.ag-coverage-choice small{display:block;margin-top:7px;font-size:12px;font-weight:400;line-height:1.8;color:#746953;}
+.ag-coverage-label{min-width:0;}.ag-coverage-title{display:flex;align-items:center;flex-wrap:wrap;gap:7px 12px;}.ag-click-hint{display:inline-flex;align-items:center;flex-shrink:0;padding:3px 9px;border:1px solid #c5d0bc;border-radius:5px;background:#edf2e8;color:#425a38;font-size:12px;font-weight:700;line-height:1.6;white-space:nowrap;}.ag-coverage-choice:hover .ag-click-hint,.ag-coverage-choice:focus-visible .ag-click-hint{background:#51664a;border-color:#51664a;color:#fff;}
+@media(max-width:850px){.ag-grid{grid-template-columns:repeat(2,minmax(0,1fr));}.ag-choice{min-height:88px;}}
+@media(max-width:620px){.ag-grid{gap:8px;}.ag-choice{padding:12px 10px;gap:7px;min-height:114px;flex-direction:column;}.ag-choice strong{font-size:13px;}.ag-choice small{font-size:11px;}.ag-choice svg{width:20px;height:20px;}.ag-scenario{padding:16px;}.ag-policy-evidence{padding:12px;}}
+
+/* Show matched downloads after the policy text in both detail windows. */
+:is(#cgCoverageDialog,#agCoverageDialog) .cg-matched-documents{padding:18px!important;margin:0 0 22px!important;border:1px solid #d3c1a6;border-radius:11px;background:#f3ebdd;color:#463c30;}
+:is(#cgCoverageDialog,#agCoverageDialog) .cg-matched-documents h4{margin:0 0 12px;font-size:17px;line-height:1.5;color:#3f513a;}
+.cg-matched-row{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:12px 0;border-top:1px solid #ddcfbb;}
+.cg-matched-label{min-width:0;}.cg-matched-label strong{display:block;font-size:14px;line-height:1.6;overflow-wrap:anywhere;}.cg-matched-label small{display:block;font-size:11px;line-height:1.6;color:#756b5a;margin-top:3px;}
+.cg-matched-actions{display:flex;gap:10px;align-items:center;flex-shrink:0;}
+:is(#cgCoverageDialog,#agCoverageDialog) a.cg-matched-link{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;min-height:42px;padding:9px 13px;border:1px solid #68785c;border-radius:7px;background:#51664a;color:#fff;font-size:13px;font-weight:700;text-decoration:none;line-height:1.5;}
+:is(#cgCoverageDialog,#agCoverageDialog) a.cg-matched-preview{color:#4b603f;font-size:12px;font-weight:700;text-underline-offset:3px;}
+:is(#cgCoverageDialog,#agCoverageDialog) .cg-matched-note{margin:12px 0 0;font-size:12px;line-height:1.7;color:#73654f;}
+@media(max-width:620px){:is(#cgCoverageDialog,#agCoverageDialog) .cg-matched-documents{padding:14px!important;}.cg-matched-row{align-items:flex-start;flex-direction:column;gap:9px;}.cg-matched-actions{width:100%;}.cg-matched-link{min-width:100px;}}
+
+.ag-prepare-downloads{display:flex;align-items:flex-start;gap:10px;flex-wrap:wrap;}
+.ag-guide-picker{min-width:0;max-width:100%;flex:1 1 240px;}
+.ag-guide-picker summary{display:flex;list-style:none;width:fit-content;}.ag-guide-picker summary::-webkit-details-marker{display:none;}
+.ag-guide-options{padding:15px;margin-top:10px;border:1px solid #d5c3a8;border-radius:9px;background:#fffdf8;}
+.ag-guide-options h5{font-size:14px;margin:0 0 12px;color:#43563e;}
+.ag-guide-match{padding:12px 0;border-top:1px solid #e0d7c7;font-size:13px;line-height:1.8;}.ag-guide-match strong{display:block;font-size:13px;}.ag-guide-match a{display:block;color:#425e38;font-weight:700;margin:6px 0;overflow-wrap:anywhere;}.ag-guide-match p{font-size:12px;margin:6px 0;}
+@media(max-width:620px){.ag-prepare-downloads{display:grid;grid-template-columns:1fr;}.ag-prepare-downloads>.ag-primary,.ag-guide-picker summary{width:100%;}.ag-guide-picker{width:100%;}}
+
+.ag-decision-notice,.ag-prepare p.ag-decision-notice,.cg-matched-documents p.ag-decision-notice{margin:16px 0;padding:12px 14px;border:1px solid #d8c5a9;border-radius:8px;background:#f7efe2;color:#644c2e;font-size:14px;font-weight:600;line-height:1.8;word-break:keep-all;overflow-wrap:anywhere;}
+
+/* Distinguish results and next steps with text, weight and color together. */
+.ag-body h4.ag-results-title--matched{margin:26px 0 12px!important;padding:16px 18px;border:1px solid #bdcdb5;border-left:5px solid #51664a;border-radius:9px;background:#e8efdf;color:#2f482b;font-size:17px!important;font-weight:800;line-height:1.6;word-break:keep-all;overflow-wrap:anywhere;}
+.ag-results-instruction{display:block;margin-top:5px;font-size:14px;font-weight:600;color:#3d5835;line-height:1.7;}
+.ag-priority-cards .ag-coverage-choice{border-color:#aebb9f;border-left:4px solid #6b815e;background:#fffefa;}
+.ag-priority-cards .ag-click-hint{background:#51664a;border-color:#51664a;color:#fff;}
+.ag-no-match{display:flex;gap:12px;align-items:flex-start;margin:12px 0 20px;padding:18px;border:1px solid #d49a93;border-left:5px solid #a83c32;border-radius:9px;background:#fff0ed;color:#932d25;line-height:1.7;word-break:keep-all;overflow-wrap:anywhere;}
+.ag-no-match-icon{display:inline-grid;place-items:center;flex:0 0 25px;height:25px;margin-top:2px;border:2px solid currentColor;border-radius:50%;font-size:17px;font-weight:800;line-height:1;}
+.ag-no-match strong{display:block;font-size:17px;font-weight:800;}.ag-no-match p{margin:7px 0 0;color:#782f29;font-size:15px;font-weight:600;}
+@media(max-width:620px){.ag-body h4.ag-results-title--matched{padding:14px;font-size:16px!important;}.ag-results-instruction{font-size:13px;}.ag-no-match{padding:15px 13px;gap:10px;}.ag-no-match strong{font-size:16px;}.ag-no-match p{font-size:14px;}}
+
+.ag-field.ag-traffic-field{margin-bottom:18px;max-width:100%;}
+
+.prep-steps{list-style:none;padding:0;margin:0;display:grid;gap:17px;}
+.prep-steps>li{display:flex;align-items:flex-start;gap:16px;padding:20px;background:#fffdf9;border:1px solid #ddcfbb;border-radius:12px;}
+.prep-number{display:grid;place-items:center;flex:0 0 36px;height:36px;background:#e9efdf;border:1px solid #c9d3be;border-radius:50%;color:#41573b;font-size:14px;font-weight:800;}
+.prep-step-content{min-width:0;flex:1;}.ag-body .prep-step-content h3{margin:2px 0 10px;font-size:17px;line-height:1.6;color:#344b36;word-break:keep-all;overflow-wrap:anywhere;}
+.prep-step-content ul{padding-left:19px;margin:0 0 13px;}.prep-step-content li{padding:0;margin:7px 0;font-size:14px;line-height:1.85;color:#625444;word-break:keep-all;overflow-wrap:anywhere;}
+.prep-submit{display:flex;gap:10px 26px;flex-wrap:wrap;padding:12px 14px;background:#f2eadc;border-radius:8px;font-size:14px;line-height:1.8;color:#4c4234;}.prep-submit a{color:inherit;font-weight:700;text-underline-offset:3px;}.prep-finish{display:flex;justify-content:flex-end;margin-top:18px;}
+@media(max-width:620px){.prep-steps>li{padding:16px 12px;gap:10px;}.prep-number{flex-basis:29px;height:29px;font-size:12px;}.ag-body .prep-step-content h3{font-size:16px;margin-top:0;}.prep-step-content li{font-size:13px;line-height:1.85;}.prep-step-content .ag-primary{font-size:13px;padding:11px 13px;}.prep-submit{flex-direction:column;gap:4px;padding:10px;font-size:13px;}.prep-finish .ag-secondary{width:100%;}}
+
+
+.support-language-notice{padding:11px 20px;border-bottom:1px solid #ded1bd;background:#f3ecdf;color:#624d32;font-size:13px;font-weight:600;line-height:1.7;word-break:normal;overflow-wrap:anywhere;}
+.support-language-notice[hidden],#headerSupportLanguage[hidden]{display:none;}
+#headerSupportLanguage{font-size:11px;font-weight:600;white-space:nowrap;}
+.ag-head .prep-language-notice{padding:10px 12px;margin:14px 0 0;background:#faf6ed;border-left:3px solid #ac936b;color:#655239;font-size:13px;font-weight:600;line-height:1.7;}
+@media(max-width:620px){.support-language-notice{padding:10px 16px;font-size:12px;}.ag-head .prep-language-notice{font-size:12px;}#headerSupportLanguage{display:block;}}
+.cg-readable-copy{white-space:normal!important;word-break:keep-all;overflow-wrap:anywhere}
+.cg-readable-copy .cg-readable-part{display:block;white-space:normal;font-size:inherit;line-height:1.85;margin:0 0 11px}
+.cg-readable-copy .cg-readable-part:last-child{margin-bottom:0}
+.cg-readable-copy .cg-readable-heading{font-weight:750;color:#344c43;margin-top:20px;padding-top:14px;border-top:1px solid #e4dccf}
+.cg-readable-copy .cg-readable-heading:first-child{margin-top:0}
+.cg-readable-copy .cg-readable-bullet{padding-left:1.15em;text-indent:-1.15em}
+</style>
+<script id="accident-guide-code">
+const AG_I18N={
+  "ko": {
+    "title": "청구서류 준비",
+    "subtitle": "보험금청구서와 필요한 구비서류를 순서대로 준비하세요.",
+    "eyebrow": "시민안전보험 · 청구 준비 안내",
+    "tileHint": "보험금청구서와 필요한 구비서류를 준비합니다.",
+    "close": "안내창 닫기",
+    "finish": "닫고 홈으로",
+    "lookup": "담보·구비서류 조회",
+    "steps": [
+      {
+        "title": "사고일자 기준으로 담보와 조건 확인",
+        "items": [
+          "사고일자와 사고 당시 주민등록상 시도·시군구를 선택해 조회합니다.",
+          "가입 담보를 클릭하여 보장하는 사고, 대상 연령, 진단주수, 제외사항 등 해당 담보의 조건을 읽어봅니다.",
+          "본인의 사고내용과 조건을 비교한 뒤 청구할 담보를 확인합니다."
+        ],
+        "action": "lookup"
+      },
+      {
+        "title": "보험금청구서와 동의서 작성",
+        "items": [
+          "보험금청구서를 다운로드하여 사고자·청구자 정보, 연락처, 사고일자·사고내용, 계좌정보를 작성합니다.",
+          "청구서에 첨부된 동의서도 빠짐없이 확인하고, 필요한 체크와 서명을 모두 작성합니다."
+        ],
+        "action": "claim"
+      },
+      {
+        "title": "해당 담보의 구비서류 준비",
+        "items": [
+          "조회한 담보의 상세 화면에서 구비서류 안내문을 다운로드합니다.",
+          "안내문에 기재된 서류와 발급·작성 조건을 확인하여 준비합니다. 담보마다 필요한 서류가 다를 수 있습니다.",
+          "사고자와 청구자가 다르면 가족관계증명서·위임장 등 추가서류가 필요한지 안내문을 확인합니다."
+        ]
+      },
+      {
+        "title": "누락 여부를 확인하고 제출",
+        "items": [
+          "청구서·동의서·구비서류의 빠진 페이지와 체크·서명을 확인합니다.",
+          "사진·스캔은 글자가 선명하고 서류 가장자리가 잘리지 않도록 준비합니다.",
+          "같은 사고의 서류를 함께 정리하여 아래 이메일 또는 팩스로 제출합니다."
+        ],
+        "action": "submit"
+      }
+    ],
+    "notDecision": "※ 조회 결과는 청구 준비를 위한 안내이며, 보상을 확정하지 않습니다. 보상 여부와 지급금액은 서류 접수 후 보험사의 심사를 통해 결정됩니다.",
+    "documents": "구비서류 안내문",
+    "docDownload": "구비서류 안내문 다운로드",
+    "docConsult": "구비서류는 상담으로 확인해 주세요.",
+    "docNote": "담보별 연령·진단주수 등 가입 조건에 맞는 서류를 준비해 주세요.",
+    "claimDownload": "보험금청구서 다운로드",
+    "submit": "서류 제출처",
+    "email": "이메일",
+    "fax": "팩스",
+    "phone": "전화 상담",
+    "chat": "카카오톡 상담",
+    "contactTitle": "확인이 어려우신가요?",
+    "contactNote": "전화 연결이 어려우시면 카카오톡 상담을 이용해 주세요.",
+    "matchedDocuments": "이 담보의 청구서류",
+    "commonClaimNote": "공통 청구서 · 작성 후 인쇄 또는 PDF 저장",
+    "openClaim": "청구서 열기",
+    "downloadPdf": "다운로드",
+    "previewPdf": "미리보기",
+    "matchedGuideHeading": "조회된 담보별 구비서류 안내문",
+    "selectCoverageForDocs": "가입 담보 전체 보기에서 해당 담보를 선택해 안내문을 확인하거나 상담으로 문의해 주세요.",
+    "supportLanguageNotice": "",
+    "supportLanguageShort": ""
+  },
+  "en": {
+    "title": "Prepare claim documents",
+    "subtitle": "Prepare the claim form and supporting documents step by step.",
+    "eyebrow": "CITIZEN SAFETY INSURANCE · CLAIM PREPARATION",
+    "tileHint": "Prepare the claim form and required supporting documents.",
+    "close": "Close preparation guide",
+    "finish": "Close and return home",
+    "lookup": "Find benefits and document guides",
+    "steps": [
+      {
+        "title": "Check benefits for the accident date",
+        "items": [
+          "Enter the accident date and your registered province and municipality at that time.",
+          "Open a benefit and read its covered accidents, age limits, diagnosis-period requirements, exclusions and other conditions.",
+          "Compare those conditions with your accident before deciding which benefit to claim."
+        ],
+        "action": "lookup"
+      },
+      {
+        "title": "Complete the claim and consent forms",
+        "items": [
+          "Download the claim form and enter the injured person’s and claimant’s details, contact number, accident date and circumstances, and bank details.",
+          "Read all attached consent forms and complete every required checkbox and signature."
+        ],
+        "action": "claim"
+      },
+      {
+        "title": "Gather the documents for that benefit",
+        "items": [
+          "Download the document checklist from the selected benefit’s detail window.",
+          "Check which documents are required and any issue-date or completion requirements. Requirements may differ by benefit.",
+          "If the claimant is not the injured person, check whether proof of family relationship, a power of attorney or other documents are required."
+        ]
+      },
+      {
+        "title": "Check for missing pages and submit",
+        "items": [
+          "Check that all claim, consent and supporting-document pages, checkboxes and signatures are complete.",
+          "Use clear photos or scans that show the entire page without cutting off the edges.",
+          "Organize documents for the same accident together and send them to the email address or fax number below."
+        ],
+        "action": "submit"
+      }
+    ],
+    "notDecision": "※ These results help you prepare a claim and do not confirm coverage or payment. Whether a claim is payable and the amount payable are determined by the insurer after reviewing the submitted documents.",
+    "documents": "Required-document guide",
+    "docDownload": "Download document checklist (Korean)",
+    "docConsult": "Ask an adviser which documents are required.",
+    "docNote": "Prepare documents that match the benefit's age, diagnosis and other requirements.",
+    "claimDownload": "Download claim form (Korean)",
+    "submit": "Submit your documents",
+    "email": "Email",
+    "fax": "Fax",
+    "phone": "Call (Korean only)",
+    "chat": "KakaoTalk (Korean only)",
+    "contactTitle": "Need help checking?",
+    "contactNote": "This translation explains the claim procedure. Phone and KakaoTalk consultations are available in Korean only.",
+    "matchedDocuments": "Claim documents for this benefit",
+    "commonClaimNote": "Common claim form · complete, then print or save as PDF",
+    "openClaim": "Open claim form",
+    "downloadPdf": "Download",
+    "previewPdf": "Preview",
+    "matchedGuideHeading": "Document guides for these benefits",
+    "selectCoverageForDocs": "Choose the relevant benefit from the full policy list to check its document guide, or contact us.",
+    "supportLanguageNotice": "This translation explains the claim procedure. Phone and KakaoTalk consultations are available in Korean only.",
+    "supportLanguageShort": "Korean only"
+  },
+  "ja": {
+    "title": "請求書類の準備",
+    "subtitle": "保険金請求書と必要書類を順番に準備してください。",
+    "eyebrow": "市民安全保険 · 請求準備のご案内",
+    "tileHint": "保険金請求書と必要書類を準備します。",
+    "close": "準備案内を閉じる",
+    "finish": "閉じてホームへ",
+    "lookup": "補償・必要書類を照会",
+    "steps": [
+      {
+        "title": "事故日を基準に補償と条件を確認",
+        "items": [
+          "事故日と事故当時の住民登録上の市・道、市・郡・区を選択して照会します。",
+          "加入補償をクリックし、対象となる事故、年齢、診断期間、対象外事項などの条件を確認します。",
+          "ご自身の事故内容と条件を比較したうえで、請求する補償を確認してください。"
+        ],
+        "action": "lookup"
+      },
+      {
+        "title": "保険金請求書と同意書を記入",
+        "items": [
+          "請求書をダウンロードし、事故当事者・請求者の情報、連絡先、事故日・事故内容、口座情報を記入します。",
+          "添付された同意書もすべて確認し、必要なチェックと署名を漏れなく記入します。"
+        ],
+        "action": "claim"
+      },
+      {
+        "title": "該当する補償の必要書類を準備",
+        "items": [
+          "照会した補償の詳細画面から必要書類の案内をダウンロードします。",
+          "案内に記載された書類と発行・記入条件を確認して準備します。必要書類は補償によって異なります。",
+          "事故当事者と請求者が異なる場合、家族関係証明書・委任状などの追加書類が必要か案内を確認します。"
+        ]
+      },
+      {
+        "title": "不足がないか確認して提出",
+        "items": [
+          "請求書・同意書・必要書類のページ、チェック、署名の不足がないか確認します。",
+          "写真・スキャンは文字が鮮明で、書類の端が切れないように準備します。",
+          "同じ事故の書類をまとめて、下記のメールまたはFAXで提出します。"
+        ],
+        "action": "submit"
+      }
+    ],
+    "notDecision": "※ 検索結果は保険金請求の準備のための案内であり、補償を確定するものではありません。補償の可否と支払金額は、書類の受付後、保険会社の審査により決定されます。",
+    "documents": "必要書類の案内",
+    "docDownload": "必要書類の案内をダウンロード（韓国語）",
+    "docConsult": "必要書類は相談窓口でご確認ください。",
+    "docNote": "補償ごとの年齢・診断期間などの条件に合う書類をご用意ください。",
+    "claimDownload": "保険金請求書をダウンロード（韓国語）",
+    "submit": "書類の提出先",
+    "email": "メール",
+    "fax": "FAX",
+    "phone": "電話相談（韓国語のみ）",
+    "chat": "KakaoTalk相談（韓国語のみ）",
+    "contactTitle": "確認が難しい場合",
+    "contactNote": "外国語の表示は請求手続きのご案内です。電話・KakaoTalkでのご相談は韓国語のみ対応しています。",
+    "matchedDocuments": "この補償の請求書類",
+    "commonClaimNote": "共通請求書 · 記入後に印刷またはPDF保存",
+    "openClaim": "請求書を開く",
+    "downloadPdf": "ダウンロード",
+    "previewPdf": "プレビュー",
+    "matchedGuideHeading": "照会された補償別の必要書類案内",
+    "selectCoverageForDocs": "全補償一覧から該当補償を選んで必要書類案内を確認するか、ご相談ください。",
+    "supportLanguageNotice": "外国語の表示は請求手続きのご案内です。電話・KakaoTalkでのご相談は韓国語のみ対応しています。",
+    "supportLanguageShort": "韓国語のみ"
+  },
+  "zh": {
+    "title": "准备理赔材料",
+    "subtitle": "按步骤准备保险金申请表及所需材料。",
+    "eyebrow": "市民安全保险 · 理赔准备指南",
+    "tileHint": "准备保险金申请表及所需材料。",
+    "close": "关闭准备指南",
+    "finish": "关闭并返回首页",
+    "lookup": "查询保障及所需材料",
+    "steps": [
+      {
+        "title": "按事故日期确认保障及条件",
+        "items": [
+          "选择事故日期，以及事故发生时户籍所在地的市、道和市、郡、区后查询。",
+          "点击参保项目，阅读承保事故、年龄、诊断周数、除外事项等条件。",
+          "将自身事故情况与保障条件对照后，确认拟申请的保障项目。"
+        ],
+        "action": "lookup"
+      },
+      {
+        "title": "填写保险金申请表和同意书",
+        "items": [
+          "下载申请表，填写事故当事人、申请人信息，联系方式，事故日期、经过及银行账户信息。",
+          "仔细阅读所有附带同意书，完成所需勾选与签名。"
+        ],
+        "action": "claim"
+      },
+      {
+        "title": "准备该保障项目所需材料",
+        "items": [
+          "在所查询保障项目的详情页下载所需材料指南。",
+          "按指南确认所需文件及开具、填写要求。不同保障项目所需材料可能不同。",
+          "事故当事人与申请人不同时，查看是否需要亲属关系证明、委托书等补充材料。"
+        ]
+      },
+      {
+        "title": "检查遗漏并提交",
+        "items": [
+          "检查申请表、同意书及其他材料是否缺页、漏勾选或漏签名。",
+          "照片或扫描件应字迹清晰，页面边缘完整。",
+          "将同一事故的材料整理在一起，通过下方电子邮箱或传真提交。"
+        ],
+        "action": "submit"
+      }
+    ],
+    "notDecision": "※ 查询结果仅用于指导理赔准备，并不代表已确认赔付。是否赔付及赔付金额，由保险公司在收到申请材料后审核决定。",
+    "documents": "所需材料指南",
+    "docDownload": "下载所需材料指南（韩文）",
+    "docConsult": "请咨询所需提交的材料。",
+    "docNote": "请按各保障项目的年龄、诊断期限等条件准备材料。",
+    "claimDownload": "下载保险金申请表（韩文）",
+    "submit": "材料提交方式",
+    "email": "邮箱",
+    "fax": "传真",
+    "phone": "电话咨询（仅限韩语）",
+    "chat": "KakaoTalk咨询（仅限韩语）",
+    "contactTitle": "确认有困难？",
+    "contactNote": "外语页面仅用于说明理赔流程。电话和KakaoTalk咨询仅提供韩语服务。",
+    "matchedDocuments": "此项保障的申请材料",
+    "commonClaimNote": "通用申请书 · 填写后打印或保存为PDF",
+    "openClaim": "打开申请书",
+    "downloadPdf": "下载",
+    "previewPdf": "预览",
+    "matchedGuideHeading": "查询到的各项保障材料指南",
+    "selectCoverageForDocs": "请从全部保障列表中选择相关保障，查看材料指南或咨询。",
+    "supportLanguageNotice": "外语页面仅用于说明理赔流程。电话和KakaoTalk咨询仅提供韩语服务。",
+    "supportLanguageShort": "仅限韩语"
+  }
+}
+;
+/* Presentation only: retain every source character except whitespace. */
+function cgReadableSegments(value){
+  const source=String(value||'').replace(/\r\n?/g,'\n'),parts=[];
+  let buffer='',depth=0;
+  const flush=()=>{if(buffer.trim())parts.push(buffer.trim());buffer='';};
+  const explicitStart=/^(?:[•‣▪●◦○※▶►▸]|[-–]\s|[①②③④⑤⑥⑦⑧⑨⑩]|\d+[.)]\s)/;
+  for(let i=0;i<source.length;i++){
+    const ch=source[i],tail=source.slice(i);
+    if(ch==='\n'){
+      const next=source.slice(i+1).trimStart(),previous=buffer.trim();
+      // Retain list, heading, amount and paragraph boundaries; join PDF-wrapped prose.
+      if(depth===0&&(source[i+1]==='\n'||explicitStart.test(next)||
+        /[.!?。！？]$/.test(previous)||/^※[^\n]{0,65}$/.test(previous)||
+        /^[\d,]+\s*(?:원|만원|억원|한도)/.test(next)||
+        /^(?:메리츠|현대|KB|DB|롯데|농협|삼성|한화|NH|MG)\s*[:：]/i.test(next)))flush();
+      else buffer+=' ';
+      continue;
+    }
+    if(depth===0&&buffer.trim()){
+      const prev=source[i-1]||'';
+      const bullet=/[•‣▪●◦○※▶►▸]/.test(ch)&&(/\s/.test(prev)||/[•‣▪●※▶►▸]/.test(ch));
+      const dash=(ch==='-'||ch==='–')&&/\s/.test(prev)&&/^[-–]\s+[가-힣A-Za-z]/.test(tail);
+      const numbered=/^[①②③④⑤⑥⑦⑧⑨⑩]/.test(ch)&&/\s/.test(prev);
+      if(bullet||dash||numbered)flush();
+      // A long definition is easier to read at its existing clause boundaries.
+      if(buffer.length>90&&/^의사의\s*관리하에/.test(tail))flush();
+      if(buffer.length>100&&/^[（(]/.test(ch)){
+        let level=0,end=i;
+        for(;end<source.length;end++){
+          if(/[（(]/.test(source[end]))level++;
+          if(/[）)]/.test(source[end])&&--level===0)break;
+        }
+        if(end<source.length&&end-i>80)flush();
+      }
+    }
+    if(/[（(\[【「『]/.test(ch))depth++;
+    if(/[）)\]】」』]/.test(ch))depth=Math.max(0,depth-1);
+    buffer+=ch;
+    if(depth===0&&buffer.length>65&&/[.!?。！？]/.test(ch)&&/\s/.test(source[i+1]||''))flush();
+    else if(depth===0&&buffer.length>90&&ch===','&&/\s/.test(source[i+1]||''))flush();
+  }
+  flush();return parts;
+}
+function cgReadableTextHtml(value){
+  const escape=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  return cgReadableSegments(value).map(text=>{
+    const heading=/^※/.test(text)&&text.length<70;
+    const bullet=/^(?:[•‣▪●◦○▶►▸]|[-–]\s|[①②③④⑤⑥⑦⑧⑨⑩]|\d+[.)]\s)/.test(text);
+    return '<span class="cg-readable-part'+(heading?' cg-readable-heading':bullet?' cg-readable-bullet':'')+'">'+escape(text)+'</span>';
+  }).join('');
+}
+function cgReadableCoverageHtml(html){
+  const template=document.createElement('template');template.innerHTML=html;
+  const selector='.citizen-original-conditions,.citizen-conditions>div,.citizen-contract-note td[colspan],.citizen-explanation p,.citizen-policy-points p,.citizen-extra-info strong';
+  for(const block of template.content.querySelectorAll(selector)){
+    // Work with text leaves so existing amount boxes and emphasis are preserved.
+    const walker=document.createTreeWalker(block,NodeFilter.SHOW_TEXT),nodes=[];
+    while(walker.nextNode())nodes.push(walker.currentNode);
+    for(const node of nodes){
+      if(!node.textContent.trim()||node.parentElement.closest('.citizen-cgl-key,.citizen-cgl-inline,.cg-readable-part'))continue;
+      const piece=document.createElement('template');piece.innerHTML=cgReadableTextHtml(node.textContent);
+      node.replaceWith(piece.content);
+    }
+    block.classList.add('cg-readable-copy');
+  }
+  return template.innerHTML;
+}
+
+// Existing benefit details and preparation guidance share the original document mapping.
+function cgDocumentAssetUrl(path){
+ const encoded=String(path).split('/').map(encodeURIComponent).join('/');
+ return (location.protocol==='file:'?'https://wjdbs1.gabia.io/':'./')+encoded;
+}
+function cgMatchedDocumentPanelHtml(item, coverages){
+ const l=document.documentElement.lang;
+ const language=l==='zh-CN'?'zh':['en','ja'].includes(l)?l:'ko';
+ const t=AG_I18N[language];
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const info=cgCoverageDocuments(item, coverages);
+ const claim='<div class="cg-matched-row"><div class="cg-matched-label"><strong>'+esc(t.claimDownload)+'</strong><small>'+esc(t.commonClaimNote)+'</small></div><a class="cg-matched-link cg-matched-claim" href="'+esc(cgDocumentAssetUrl('보험금청구서.html'))+'" target="_blank" rel="noopener noreferrer">'+esc(t.openClaim)+' ↗</a></div>';
+ const documents=info.files.map((doc,i)=>{
+  const name=language==='ko'?doc.label+' 구비서류 안내문':t.documents+(info.files.length>1?' '+(i+1):'');
+  const url=cgDocumentAssetUrl('docs/'+doc.file);
+  return '<div class="cg-matched-row"><div class="cg-matched-label"><strong>'+esc(name)+'</strong><small>PDF</small></div><div class="cg-matched-actions"><a class="cg-matched-link" href="'+esc(url)+'" download="'+esc(doc.file)+'" target="_blank" rel="noopener noreferrer">'+esc(t.downloadPdf)+'</a><a class="cg-matched-preview" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(t.previewPdf)+' ↗</a></div></div>';
+ }).join('');
+ const note=language==='ko'&&info.note?info.note:!info.files.length?t.docConsult:t.docNote;
+ return '<section class="cg-matched-documents" data-ag-managed aria-label="'+esc(t.matchedDocuments)+'"><h4>'+esc(t.matchedDocuments)+'</h4><p class="ag-decision-notice">'+esc(t.notDecision)+'</p>'+claim+documents+'<p class="cg-matched-note">'+esc(note)+'</p>'+(!info.files.length?'<a class="cg-matched-preview" href="https://pf.kakao.com/_exaHyn/chat" target="_blank" rel="noopener noreferrer">'+esc(t.chat)+' ↗</a>':'')+'</section>';
+}
+function cgAppendCoverageDocuments(desc,item,coverages){
+ const panel=document.createElement('div');panel.className='cg-documents';panel.setAttribute('data-ag-managed','');
+ panel._coverageItem=item;panel._coverageItems=coverages;panel.innerHTML=cgMatchedDocumentPanelHtml(item,coverages);desc.append(panel);
+}
+window.addEventListener('site-language-change',()=>{
+ document.querySelectorAll('.cg-documents').forEach(panel=>{if(panel._coverageItem)panel.innerHTML=cgMatchedDocumentPanelHtml(panel._coverageItem,panel._coverageItems);});
+});
+
+
+(function(){
+ 'use strict';
+ const dialog=document.getElementById('accidentGuideDialog');
+ if(!dialog)return;
+ let opener=null,oldOverflow='';
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const language=()=>{const l=document.documentElement.lang;return l==='zh-CN'?'zh':['en','ja'].includes(l)?l:'ko';};
+ const copy=()=>AG_I18N[language()];
+ function render(){
+  const t=copy(),scroll=dialog.scrollTop;
+  const action=step=>step.action==='lookup'?'<button class="ag-primary" type="button" data-prep-lookup>'+esc(t.lookup)+' →</button>':step.action==='claim'?'<a class="ag-primary" href="'+esc(cgDocumentAssetUrl('보험금청구서.html'))+'" target="_blank" rel="noopener noreferrer">'+esc(t.claimDownload)+' ↗</a>':step.action==='submit'?'<div class="prep-submit"><span>'+esc(t.email)+' · <a href="mailto:simin@siminins.co.kr">simin@siminins.co.kr</a></span><span>'+esc(t.fax)+' · <strong>0507-774-0662</strong></span></div>':'';
+  dialog.innerHTML='<header class="ag-head"><p class="ag-eyebrow">'+esc(t.eyebrow)+'</p><h2 id="accidentGuideTitle">'+esc(t.title)+'</h2><p class="ag-sub">'+esc(t.subtitle)+'</p><button class="ag-close" type="button" data-prep-close aria-label="'+esc(t.close)+'">×</button><div class="ag-lang" aria-label="Language">'+[['ko','한국어'],['en','EN'],['zh','中文'],['ja','日本語']].map(([l,n])=>'<button type="button" lang="'+l+'" data-prep-lang="'+l+'" aria-pressed="'+(language()===l)+'">'+n+'</button>').join('')+'</div>'+(t.supportLanguageNotice?'<p class="prep-language-notice">'+esc(t.supportLanguageNotice)+'</p>':'')+'</header><div class="ag-body prep-body"><ol class="prep-steps">'+t.steps.map((step,i)=>'<li><span class="prep-number" aria-hidden="true">'+String(i+1).padStart(2,'0')+'</span><div class="prep-step-content"><h3>'+esc(step.title)+'</h3><ul>'+step.items.map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul>'+action(step)+'</div></li>').join('')+'</ol><p class="ag-decision-notice">'+esc(t.notDecision)+'</p><div class="prep-finish"><button type="button" class="ag-secondary" data-prep-close>'+esc(t.finish)+'</button></div></div><section class="ag-contact"><h4>'+esc(t.contactTitle)+'</h4><div class="ag-contact-buttons"><a href="tel:15223556">'+esc(t.phone)+' 1522-3556</a><a class="ag-kakao" href="https://pf.kakao.com/_exaHyn/chat" target="_blank" rel="noopener noreferrer">'+esc(t.chat)+' ↗</a></div><p>'+esc(t.contactNote)+'</p></section>';
+  dialog.scrollTop=scroll;
+ }
+ function updateLaunchers(){const t=copy();const notice=document.getElementById('supportLanguageNotice'),phoneNote=document.getElementById('headerSupportLanguage');if(notice){notice.textContent=t.supportLanguageNotice;notice.hidden=!t.supportLanguageNotice;}if(phoneNote){phoneNote.textContent='('+t.supportLanguageShort+')';phoneNote.hidden=!t.supportLanguageShort;}document.querySelectorAll('[data-ag-launch]').forEach(el=>{const title=el.querySelector('strong'),sub=el.querySelector('small,p');if(title)title.textContent=t.title;if(sub)sub.textContent=t.tileHint;});}
+ function open(event){opener=event?.currentTarget||document.activeElement;if(document.getElementById('cgOverlay')?.classList.contains('on'))closeClaimGuide();oldOverflow=document.body.style.overflow;document.body.style.overflow='hidden';render();if(!dialog.open)dialog.showModal();dialog.scrollTop=0;}
+ dialog.addEventListener('close',()=>{dialog.replaceChildren();if(!document.getElementById('cgOverlay')?.classList.contains('on')){document.body.style.overflow=oldOverflow;if(opener?.isConnected)opener.focus({preventScroll:true});}});
+ dialog.addEventListener('click',event=>{
+  if(event.target.closest('[data-prep-close]')){dialog.close();return;}
+  const lang=event.target.closest('[data-prep-lang]');if(lang){window.setSiteLanguage(lang.dataset.prepLang);return;}
+  if(event.target.closest('[data-prep-lookup]')){dialog.close();openClaimGuide();document.getElementById('cgAccidentDate')?.focus();}
+ });
+ document.querySelectorAll('[data-ag-launch]').forEach(el=>el.addEventListener('click',open));
+ // Keep existing shortcuts and previously shared anchors connected to preparation guidance.
+ window.openAccidentGuide=open;
+ window.addEventListener('site-language-change',()=>{updateLaunchers();if(dialog.open)render();});
+ function linkOpen(){if((location.hash==='#claimUploadOpen'||location.hash==='#accidentGuide')&&!dialog.open)open();}
+ window.addEventListener('hashchange',linkOpen);document.addEventListener('DOMContentLoaded',()=>{updateLaunchers();linkOpen();});
+ updateLaunchers();
+})();
+
+</script>
 </body>
 </html>
