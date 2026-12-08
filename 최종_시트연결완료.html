@@ -567,13 +567,6 @@ function cgReadableCoverageHtml(html){
 
 </div>
 
-          <div style="grid-column:1/-1;"><label>사고내용</label><textarea id="claimAccidentDesc" autocomplete="off" placeholder="사고 경위, 발생 장소, 상황 등을 상세히 입력"></textarea></div>
-
-          <div style="grid-column:1/-1;"><label>비고</label><input id="claimMemo" autocomplete="off" placeholder="관리 메모 또는 참고사항"></div>
-          <div style="grid-column:1/-1; " id="emailWrap">
-  <label>이메일</label>
-  <input id="claimEmail" type="email" autocomplete="email" placeholder="자동 확인이 안 되면 이메일 입력">
-</div>
 
           <!-- 숨김/시트관리용 유지 -->
          
@@ -592,10 +585,6 @@ function cgReadableCoverageHtml(html){
           <input id="agreeTruth" type="hidden" value="Y">
           <input id="eSignName" type="hidden" value="">
 </div>
-        <div class="btns">
-          <button id="submitClaimBtn" class="primary" type="button" onclick="submitClaimToSheet(event)">접수 저장</button>
-          <button class="soft" type="button" onclick="window.open('https://docs.google.com/spreadsheets/d/1HCzu9aIs9jQ22c0RNcpvFuTLRuV0Ft_iuv7uUBp0r7w/edit#gid=0', '_blank')">기존 시트 열기</button>
-        </div>
         <div id="saveMessage" style="
   display:none;
   position:fixed;
@@ -634,75 +623,21 @@ function cgReadableCoverageHtml(html){
 </div>
         
       </div>
-      <div class="card">
-        <h3>청구 연동 요약</h3>
-        <div class="note">조회 섹션에서 선택한 지자체의 담보조건과 동일한 기준으로 사고유형이 청구화면에 내려옵니다.</div>
-        <div class="kv">
-                    <div class="mini"><b>선택지역</b><span id="claimInfoRegion">-</span></div>
-          <div class="mini"><b>사고유형수</b><span id="claimInfoCount">0</span></div>
-          <div class="mini"><b>보험사</b><span id="claimInfoInsurer">-</span></div>
+      <div class="card" style="align-self:start;min-width:0" id="claimSavePanel">
+        <div class="form-grid">
+          <div style="grid-column:1/-1;"><label for="claimAccidentDesc">사고내용</label><textarea id="claimAccidentDesc" autocomplete="off" placeholder="사고 경위, 발생 장소, 상황 등을 상세히 입력"></textarea></div>
+          <div style="grid-column:1/-1;"><label for="claimMemo">비고</label><input id="claimMemo" autocomplete="off" placeholder="관리 메모 또는 참고사항"></div>
+          <div style="grid-column:1/-1; " id="emailWrap">
+  <label for="claimEmail">이메일</label>
+  <input id="claimEmail" type="email" autocomplete="email" placeholder="자동 확인이 안 되면 이메일 입력">
+</div>
+
+          </div>
+        <div class="btns">
+          <button id="submitClaimBtn" class="primary" type="button" onclick="submitClaimToSheet(event)">접수 저장</button>
+          <button class="soft" type="button" onclick="window.open('https://docs.google.com/spreadsheets/d/1HCzu9aIs9jQ22c0RNcpvFuTLRuV0Ft_iuv7uUBp0r7w/edit#gid=0', '_blank')">기존 시트 열기</button>
         </div>
-      <div class="mini">
-  <a href="./보험금청구서.html"
-   target="_blank"
-   rel="noopener noreferrer"
-   class="soft"
-   style="display:block; text-align:center; padding:8px; border-radius:10px; text-decoration:none; font-weight:700;">
-  보험금 청구서 다운로드
-</a>
-</div>
-
-<div class="mini">
-  <a href="./보험금청구서_상해진단금.html"
-   target="_blank"
-   rel="noopener noreferrer"
-   class="soft"
-   style="display:block; text-align:center; padding:8px; border-radius:10px; text-decoration:none; font-weight:700;">
-  보험금 청구서 다운로드(상해진단금)
-</a>
-</div>
-
-<div class="mini">
-  <a href="./보험금청구서_상해진단금+의료비.html"
-   target="_blank"
-   rel="noopener noreferrer"
-   class="soft"
-   style="display:block; text-align:center; padding:8px; border-radius:10px; text-decoration:none; font-weight:700;">
-  보험금 청구서 다운로드(상해진단금+의료비)
-</a>
-</div>
-
-<div class="mini">
-  <a href="./보험금청구서_화상수술비.html"
-   target="_blank"
-   rel="noopener noreferrer"
-   class="soft"
-   style="display:block; text-align:center; padding:8px; border-radius:10px; text-decoration:none; font-weight:700;">
-  보험금 청구서 다운로드(화상수술비)
-</a>
-</div>
-
-<div class="mini">
-  <a href="./보험금청구서_개물림부딪힘진단비.html"
-   target="_blank"
-   rel="noopener noreferrer"
-   class="soft"
-   style="display:block; text-align:center; padding:8px; border-radius:10px; text-decoration:none; font-weight:700;">
-  보험금 청구서 다운로드(개물림 부딪힘사고 진단비)
-</a>
-</div>
-
-<div class="mini">
-  <a href="./docs/"
-   target="_blank"
-   rel="noopener noreferrer"
-   class="soft"
-   style="display:block; text-align:center; padding:8px; border-radius:10px; text-decoration:none; font-weight:700;">
-  구비서류 안내문 다운로드
-</a>
-</div>
-
-
+        <div hidden aria-hidden="true"><span id="claimInfoRegion">-</span><span id="claimInfoCount">0</span><span id="claimInfoInsurer">-</span></div>
       </div>
     </div>
   </section>
