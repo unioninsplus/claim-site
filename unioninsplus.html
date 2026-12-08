@@ -494,7 +494,7 @@ footer {
 body{background:var(--warm-bg);color:var(--ink);font-family:'Apple SD Gothic Neo','Malgun Gothic',sans-serif}
 .container{width:min(1280px,calc(100% - 64px))}
 .premium-header{position:sticky;top:0;z-index:50;background:rgba(250,246,239,.96);color:var(--ink);border-bottom:1px solid var(--warm-line);box-shadow:none;backdrop-filter:blur(10px)}
-.premium-header .topbar{padding:12px 0;min-height:72px;gap:20px}
+.premium-header .topbar{padding:20px 0;min-height:88px;gap:20px}
 .premium-header .brand{gap:13px;flex-shrink:0}
 .premium-monogram{font-family:Georgia,serif;font-size:49px;line-height:1;color:var(--forest);font-weight:bold;letter-spacing:-7px;padding-right:8px}
 .premium-header .brand-text strong{font-family:Georgia,'Batang','Malgun Gothic',serif;font-size:21px;letter-spacing:-0.8px;color:#15242a}
@@ -1648,14 +1648,28 @@ function cgCloseCoverage(){
 }
 
 </script>
-</head>
+<style id="claims-center-header">
+.premium-header .brand-text{display:inline-flex;flex-direction:column;gap:4px;white-space:nowrap}
+.premium-header .brand-text strong{font-family:"Malgun Gothic","Apple SD Gothic Neo",Arial,sans-serif;font-size:24px;letter-spacing:-.65px;line-height:1.17333;font-weight:700}
+.premium-header .brand-text span{font-family:Arial,"Malgun Gothic",sans-serif;font-size:12px;line-height:1.14583;letter-spacing:1.19px;font-weight:600;color:#e1e8f5}
+html:not(:lang(ko)) .premium-header .brand-text span{font-size:15px;line-height:1.16667;letter-spacing:.45px}
+@media(max-width:760px){
+.premium-header .topbar{display:flex;flex-wrap:wrap;gap:10px 6px}
+.premium-header .topbar>.brand{width:100%;justify-content:center;text-align:center}
+.premium-header .brand-text strong{font-size:clamp(20px,6.1vw,23px)}
+.premium-header .brand-text span{font-size:11px;letter-spacing:1px}
+.premium-header .topbar>.header-contact{margin-left:0;font-size:15px}
+.premium-header .topbar>.language-switch{margin-left:auto;padding-left:6px}
+.premium-header .language-switch button{padding:6px 4px}
+}
+@media(max-width:380px){.premium-header .topbar>.header-contact{font-size:14px}.premium-header .topbar>.language-switch{padding-left:2px;gap:1px}.premium-header .language-switch button{padding:6px 3px;font-size:11px}}
+</style></head>
 <body>
 
 <header class="premium-header">
   <div class="container topbar">
-    <a class="brand" href="#top" aria-label="유니온인스플러스 첫 화면">
-      <span class="premium-monogram" aria-hidden="true">U</span>
-      <span class="brand-text"><strong>유니온인스플러스</strong><span>U N I O N &nbsp; I N S &nbsp; P L U S</span></span>
+    <a class="brand" href="#top" aria-label="시민안전보험 접수 안내센터 첫 화면">
+      <span class="brand-text"><strong>시민안전보험 접수 안내센터</strong><span>CITIZEN SAFETY INSURANCE GUIDE CENTER</span></span>
     </a>
     <a class="header-contact" href="tel:15223556" aria-label="대표번호 1522-3556 전화 연결">☎ 1522-3556 <span id="headerSupportLanguage" data-ag-managed hidden></span></a>
     <div class="language-switch" aria-label="Language selection">
@@ -2264,6 +2278,9 @@ Object.assign(exactChinese,{"이메일": "电子邮箱：", "팩스 0507-774-066
 Object.assign(exactEnglish,{"내 사고, 청구할 수 있나요?": "Can I make a claim for my accident?", "어떤 담보를 확인해야 할지 모르겠다면": "Not sure which coverage to check?", "사고 상황에 맞춰 관련 보장과 청구 준비를 안내해 드립니다.": "Find relevant coverage and claim preparation steps for your situation.", "제 사고에 어떤 담보를 확인해야 하나요?": "Which coverage should I check for my accident?", "「내 사고, 청구할 수 있나요?」에서 사고 상황을 선택하고 사고일·거주 지역을 조회해 주세요. 관련 가입 담보와 구비서류를 확인하실 수 있습니다.": "Open ‘Can I make a claim for my accident?’, choose what happened, and enter the accident date and registered residence. You can then check relevant benefits and required documents.", "서류를 제출하기 전에 무엇을 확인하나요?": "What should I check before submitting documents?", "사고자와 청구자 정보, 사고일자, 계좌정보를 확인하고 청구서·동의서의 필요한 체크와 서명을 빠짐없이 작성해 주세요. 해당 담보의 구비서류를 준비한 뒤 이메일 또는 팩스로 제출해 주세요.": "Check the injured person's and claimant's details, the accident date and bank details. Complete the required checkboxes and signatures on the claim and consent forms. Prepare the documents for the relevant benefit and submit them by email or fax.", "팩스·이메일로 보내신 서류는 담당자가 확인하여 접수 등록한 뒤, 신청서에 기재하신 휴대폰 번호로 접수 완료 문자를 보내드립니다. 미비서류가 있는 경우에는 필요한 서류를 안내하는 문자도 보내드립니다.": "After staff check and register documents sent by fax or email, a confirmation text is sent to the mobile number on the claim form. Missing-document instructions are also sent by text.", "사고일자": "Accident date", "사고일자 예: 20260501": "Accident date, e.g. 20260501", "시도 선택": "Select province / city", "시군구 선택": "Select municipality / district", "담보 설명 닫기": "Close coverage details", "닫기 ×": "Close ×", "닫기": "Close", "보험금청구서 다운로드": "Download claim form", "구비서류 안내문": "Required-document guide", "PDF 보기": "View PDF", "조회": "Search", "조회 자료를 불러오는 중입니다.": "Loading information…", "전화 연결이 어려우시면 카카오톡 상담을 이용해 주세요.": "This translation explains the claim procedure. Phone and KakaoTalk consultations are available in Korean only.", "준비한 서류를 이메일 또는 팩스로 제출합니다.": "Submit the prepared documents by email or fax.", "메인": "Home", "유니온인스플러스 첫 화면": "Union Ins Plus home", "대표번호 1522-3556 전화 연결": "Call 1522-3556 (Korean only)", "회사 안내": "Company information", "주요 서비스 바로가기": "Main services", "(주)유니온인스플러스 | 대표번호": "Union Ins Plus Co., Ltd. | Main number", "사고일자를 기준으로 해당 지자체의 가입 담보와 보장내용을 조회해 주세요. 사고에 해당하는 담보를 클릭하면 구비서류 안내문을 다운로드하실 수 있습니다.": "Search the municipality’s coverage using the accident date. Open the relevant benefit to download its required-document guide.", "내 사고에 맞는 보장 찾기": "Find coverage for my accident", "청구서류 준비": "Prepare claim documents", "청구서류 준비 안내": "Claim preparation guide", "보험금청구서와 필요한 구비서류를 준비합니다.": "Prepare the claim form and required supporting documents.", "청구서 작성부터 구비서류 준비·제출까지 순서대로 확인하세요.": "Follow the steps to complete the claim form, prepare documents and submit them.", "보험금 청구서류는 어떻게 준비하나요?": "How do I prepare claim documents?", "「청구서류 준비」에서 담보 조회·조건 확인, 청구서 작성, 구비서류 준비, 제출 순서를 확인하실 수 있습니다.": "Open “Prepare claim documents” for the steps to check benefits and conditions, complete the claim form, gather documents and submit them.", "전화 상담": "Call (Korean only)", "카카오톡 상담": "KakaoTalk (Korean only)", "카카오상담(클릭)": "KakaoTalk (Korean only)", "궁금한 점을 빠르게 상담받으세요.": "Consultations are available in Korean only.", "대표번호:": "Phone (Korean only):"});
 Object.assign(exactJapanese,{"내 사고, 청구할 수 있나요?": "この事故は保険金を請求できますか？", "어떤 담보를 확인해야 할지 모르겠다면": "どの補償を確認すればよいか分からない場合", "사고 상황에 맞춰 관련 보장과 청구 준비를 안내해 드립니다.": "事故の状況に合わせて、関連する補償と請求の準備をご案内します。", "제 사고에 어떤 담보를 확인해야 하나요?": "この事故ではどの補償を確認すればよいですか？", "「내 사고, 청구할 수 있나요?」에서 사고 상황을 선택하고 사고일·거주 지역을 조회해 주세요. 관련 가입 담보와 구비서류를 확인하실 수 있습니다.": "「この事故は保険金を請求できますか？」で事故の状況を選び、事故日と当時の住所地を照会してください。関連する加入補償と必要書類を確認できます。", "서류를 제출하기 전에 무엇을 확인하나요?": "書類の提出前に何を確認しますか？", "사고자와 청구자 정보, 사고일자, 계좌정보를 확인하고 청구서·동의서의 필요한 체크와 서명을 빠짐없이 작성해 주세요. 해당 담보의 구비서류를 준비한 뒤 이메일 또는 팩스로 제출해 주세요.": "事故当事者と請求者の情報、事故日、口座情報を確認し、請求書・同意書の必要なチェックと署名を漏れなく記入してください。補償に応じた書類を準備し、メールまたはFAXでご提出ください。", "팩스·이메일로 보내신 서류는 담당자가 확인하여 접수 등록한 뒤, 신청서에 기재하신 휴대폰 번호로 접수 완료 문자를 보내드립니다. 미비서류가 있는 경우에는 필요한 서류를 안내하는 문자도 보내드립니다.": "FAX・メールで送られた書類を担当者が確認・受付登録した後、請求書記載の携帯電話へ受付完了のSMSを送信します。不足書類がある場合もSMSでご案内します。", "사고일자": "事故日", "사고일자 예: 20260501": "事故日（例：20260501）", "시도 선택": "市・道を選択", "시군구 선택": "市・郡・区を選択", "담보 설명 닫기": "補償説明を閉じる", "닫기 ×": "閉じる ×", "닫기": "閉じる", "보험금청구서 다운로드": "保険金請求書をダウンロード", "구비서류 안내문": "必要書類の案内", "PDF 보기": "PDFを見る", "조회": "照会", "조회 자료를 불러오는 중입니다.": "資料を読み込んでいます。", "전화 연결이 어려우시면 카카오톡 상담을 이용해 주세요.": "外国語の表示は請求手続きのご案内です。電話・KakaoTalkでのご相談は韓国語のみ対応しています。", "준비한 서류를 이메일 또는 팩스로 제출합니다.": "準備した書類をメールまたはFAXで提出します。", "메인": "ホーム", "유니온인스플러스 첫 화면": "ユニオンインスプラス ホーム", "대표번호 1522-3556 전화 연결": "1522-3556に電話する（韓国語のみ）", "회사 안내": "会社案内", "주요 서비스 바로가기": "主なサービス", "(주)유니온인스플러스 | 대표번호": "ユニオンインスプラス | 代表電話", "사고일자를 기준으로 해당 지자체의 가입 담보와 보장내용을 조회해 주세요. 사고에 해당하는 담보를 클릭하면 구비서류 안내문을 다운로드하실 수 있습니다.": "事故日を基準に自治体の加入補償と補償内容を照会してください。該当する補償を開くと、必要書類の案内をダウンロードできます。", "내 사고에 맞는 보장 찾기": "事故に合う補償を探す", "청구서류 준비": "請求書類の準備", "청구서류 준비 안내": "請求書類の準備案内", "보험금청구서와 필요한 구비서류를 준비합니다.": "保険金請求書と必要書類を準備します。", "청구서 작성부터 구비서류 준비·제출까지 순서대로 확인하세요.": "請求書の記入から必要書類の準備・提出まで、順番に確認してください。", "보험금 청구서류는 어떻게 준비하나요?": "請求書類はどのように準備しますか？", "「청구서류 준비」에서 담보 조회·조건 확인, 청구서 작성, 구비서류 준비, 제출 순서를 확인하실 수 있습니다.": "「請求書類の準備」で、補償と条件の確認、請求書の記入、必要書類の準備、提出の順序をご確認いただけます。", "전화 상담": "電話相談（韓国語のみ）", "카카오톡 상담": "KakaoTalk相談（韓国語のみ）", "카카오상담(클릭)": "KakaoTalk相談（韓国語のみ）", "궁금한 점을 빠르게 상담받으세요.": "ご相談は韓国語のみ対応しています。", "대표번호:": "電話（韓国語のみ）："});
 Object.assign(exactChinese,{"내 사고, 청구할 수 있나요?": "我的事故可以申请理赔吗？", "어떤 담보를 확인해야 할지 모르겠다면": "不确定该查看哪些保障？", "사고 상황에 맞춰 관련 보장과 청구 준비를 안내해 드립니다.": "按事故情况查看相关保障和理赔准备步骤。", "제 사고에 어떤 담보를 확인해야 하나요?": "我的事故应该查看哪些保障？", "「내 사고, 청구할 수 있나요?」에서 사고 상황을 선택하고 사고일·거주 지역을 조회해 주세요. 관련 가입 담보와 구비서류를 확인하실 수 있습니다.": "打开“我的事故可以申请理赔吗？”，选择事故情况，并查询事故日期及当时居民登记所在地区，即可查看相关参保项目及所需材料。", "서류를 제출하기 전에 무엇을 확인하나요?": "提交材料前应确认什么？", "사고자와 청구자 정보, 사고일자, 계좌정보를 확인하고 청구서·동의서의 필요한 체크와 서명을 빠짐없이 작성해 주세요. 해당 담보의 구비서류를 준비한 뒤 이메일 또는 팩스로 제출해 주세요.": "请核对事故当事人与申请人的信息、事故日期及银行账户，并完整填写申请表与同意书所需的勾选项和签名。按相关保障准备材料后，通过邮件或传真提交。", "팩스·이메일로 보내신 서류는 담당자가 확인하여 접수 등록한 뒤, 신청서에 기재하신 휴대폰 번호로 접수 완료 문자를 보내드립니다. 미비서류가 있는 경우에는 필요한 서류를 안내하는 문자도 보내드립니다.": "工作人员核对并登记通过传真或邮件发送的材料后，会向申请表所填手机号发送受理完成短信。如有缺失材料，也会通过短信告知。", "사고일자": "事故日期", "사고일자 예: 20260501": "事故日期，例如20260501", "시도 선택": "选择市／道", "시군구 선택": "选择市／郡／区", "담보 설명 닫기": "关闭保障说明", "닫기 ×": "关闭 ×", "닫기": "关闭", "보험금청구서 다운로드": "下载保险金申请表", "구비서류 안내문": "所需材料指南", "PDF 보기": "查看PDF", "조회": "查询", "조회 자료를 불러오는 중입니다.": "正在加载资料。", "전화 연결이 어려우시면 카카오톡 상담을 이용해 주세요.": "外语页面仅用于说明理赔流程。电话和KakaoTalk咨询仅提供韩语服务。", "준비한 서류를 이메일 또는 팩스로 제출합니다.": "通过邮件或传真提交准备好的材料。", "메인": "首页", "유니온인스플러스 첫 화면": "优联保险服务首页", "대표번호 1522-3556 전화 연결": "拨打1522-3556（仅限韩语）", "회사 안내": "公司信息", "주요 서비스 바로가기": "主要服务", "(주)유니온인스플러스 | 대표번호": "优联保险服务 | 总机", "사고일자를 기준으로 해당 지자체의 가입 담보와 보장내용을 조회해 주세요. 사고에 해당하는 담보를 클릭하면 구비서류 안내문을 다운로드하실 수 있습니다.": "请按事故日期查询当地政府的参保项目及保障内容。展开相关保障项目即可下载所需材料指南。", "내 사고에 맞는 보장 찾기": "查找与事故相关的保障", "청구서류 준비": "准备理赔材料", "청구서류 준비 안내": "理赔材料准备指南", "보험금청구서와 필요한 구비서류를 준비합니다.": "准备保险金申请表及所需材料。", "청구서 작성부터 구비서류 준비·제출까지 순서대로 확인하세요.": "按步骤查看申请表填写、材料准备及提交方法。", "보험금 청구서류는 어떻게 준비하나요?": "如何准备保险金理赔材料？", "「청구서류 준비」에서 담보 조회·조건 확인, 청구서 작성, 구비서류 준비, 제출 순서를 확인하실 수 있습니다.": "在“准备理赔材料”中，可按顺序了解保障及条件查询、申请表填写、所需材料准备和提交方法。", "전화 상담": "电话咨询（仅限韩语）", "카카오톡 상담": "KakaoTalk咨询（仅限韩语）", "카카오상담(클릭)": "KakaoTalk咨询（仅限韩语）", "궁금한 점을 빠르게 상담받으세요.": "咨询仅提供韩语服务。", "대표번호:": "电话（仅限韩语）："});
+  Object.assign(exactEnglish,{"시민안전보험 접수 안내센터": "Citizen Safety Insurance", "CITIZEN SAFETY INSURANCE GUIDE CENTER": "Guide Center", "시민안전보험 접수 안내센터 첫 화면": "Citizen Safety Insurance Guide Center home"});
+  Object.assign(exactChinese,{"시민안전보험 접수 안내센터": "市民安全保险", "CITIZEN SAFETY INSURANCE GUIDE CENTER": "理赔受理咨询中心", "시민안전보험 접수 안내센터 첫 화면": "市民安全保险理赔受理咨询中心首页"});
+  Object.assign(exactJapanese,{"시민안전보험 접수 안내센터": "市民安全保険", "CITIZEN SAFETY INSURANCE GUIDE CENTER": "保険金請求受付案内センター", "시민안전보험 접수 안내센터 첫 화면": "市民安全保険 保険金請求受付案内センター トップページ"});
   const originalText = new WeakMap();
   const originalAttributes = new WeakMap();
   let currentLanguage = "ko";
@@ -2770,8 +2787,8 @@ html:not([lang="ko"]) .premium-header .company-side-menu a[href="#faq"]{white-sp
   }
   .premium-header .topbar {
     min-height: 0;
-    padding-top: 10px;
-    padding-bottom: 10px;
+    padding-top: 14px;
+    padding-bottom: 14px;
     flex-wrap: wrap;
     gap: 8px 12px;
   }
