@@ -37150,8 +37150,37 @@ function citizenCoverageTableRows(name, rows){
  // 명시된 합계는 기존 하단 보장금액란에만 표시한다.
  return diagnosis?out.filter(r=>r.kind!=='total'):out;
 }
+// 모든 연도·시도·시군구의 주수별 진단금 표시. 원본 계약 및 조회 값은 변경하지 않는다.
+function citizenWeekDisplay(item){
+ let detail=String(item.detail||'').trim();
+ if(!/진단금|진단위로/.test(item.name||'')||!/[0-9]\s*주/.test(detail))return detail;
+ if(citizenDiagnosisAge(item)==='전 연령 대상')detail=detail.replace(/[（(]\s*전\s*연령\s*(?:대상)?\s*[)）]/g,'').trim();
+ if(/만원/.test(item.amount||''))detail=detail.replace(/(\d+\s*주\s*(?:이상|이하|미만|초과)?\s*(?:진단)?\s*[:：]\s*)([\d,]+)(?=\s*(?:$|[\n\r/（(]|\d+\s*(?:[~～-]\s*\d+\s*)?주))/g,'$1$2만원');
+ return detail.replace(/(만원)[ \t]+(?=\d+\s*(?:[~～-]\s*\d+\s*)?주\s*(?:이상|이하|미만|초과)?\s*[:：])/g,'$1\n').replace(/(\d+)[ \t]*주[ \t]*(이상|이하|미만|초과)/g,'$1주 $2');
+}
+// 진단금의 두 부호에 각 보험사별 실제 연령이 일치할 때만 표시 제목을 변경한다.
+function citizenActualAgeTitles(rows){
+ const heads=rows.map((r,i)=>r.kind==='group'?i:-1).filter(i=>i>=0);
+ if(heads.length!==2||heads[0]!==0)return;
+ const titles=heads.map((i,k)=>{
+  const h=rows[i],base=h.text.replace(/\s/g,'').replace(/^만/,'');
+  const group=rows.slice(i+1,heads[k+1]);
+  if(!group.length||group.some(r=>r.kind!=='money'))return '';
+  const ages=group.map(r=>{
+   const s=[r.condition,...(r.notes||[]),h.annotation].filter(Boolean).join(' ');
+   const a=s.match(/[（(]\s*(만\s*)?(\d+)\s*세\s*(이상|이하)\s*(?:은|는)\s*([^()（）]+)[）)]/);
+   if(!a||(s.match(/\d+\s*세/g)||[]).length!==1||/추가|제외|전\s*연령|예외/.test(s))return '';
+   if(!(base==='15세이상'&&a[3]==='이상'&&+a[2]>15||base==='15세미만'&&a[3]==='이하'&&+a[2]<15))return '';
+   const owners=a[4].trim().replace(/만$/,'').split(/[.,·、，\s]+/).map(citizenInsurer);
+   return owners.includes(r.insurer)?(a[1]?'만 ':'')+a[2]+'세 '+a[3]:'';
+  });
+  return new Set(ages).size===1?ages[0]:'';
+ });
+ if(titles.every(Boolean)&&new Set(titles.map(t=>t.slice(-2))).size===2)
+  heads.forEach((i,k)=>{rows[i].text=titles[k];});
+}
 function citizenCoverageModel(item){
- const amount=String(item.amount||'').trim(),name=String(item.name||''),raw=String(item.detail||'').trim();
+ const amount=String(item.amount||'').trim(),name=String(item.name||''),raw=citizenWeekDisplay(item);
  const diagnosis=/진단금|진단위로/.test(name),groupedDiagnosis=diagnosis&&/^(?:만\s*)?\d+\s*세\s*(?:이상|미만|이하|초과)\s*$/m.test(raw);
  const insurerPattern='(?:메리츠(?:화재)?|현대(?:해상)?|케이비(?:손해보험)?|KB(?:손해보험)?|디비(?:손해보험)?|DB(?:손해보험)?|롯데(?:손해보험)?|농협(?:손해보험)?|NH농협(?:손해보험)?|하나(?:손해보험)?|삼성(?:화재)?|한화(?:손해보험)?|흥국(?:화재)?|MG(?:손해보험)?|엠지)';
  const startInsurer=new RegExp('^[-`：:\\s]*('+insurerPattern+')\\s*(?::|：|(?=\\d))\\s*','i');
@@ -37204,6 +37233,7 @@ function citizenCoverageModel(item){
  });
  rows=citizenCoverageTableRows(name,rows);
  const ageDisplay=citizenMergeEquivalentAgeGroups(name+' '+amount,rows);rows=ageDisplay.rows;
+ if(diagnosis)citizenActualAgeTitles(rows);
  const display=citizenCoverageDisplay(item),tail=display.conditions;
  const money=rows.filter(r=>r.kind==='money');
  let totalLabel='보장금액·한도';
