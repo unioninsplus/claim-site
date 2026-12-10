@@ -32935,7 +32935,11 @@ function internalCoverageDocuments(item){
   else if(/의사상자/.test(name)){add('의사자 보상금.pdf');add('의상자 보상금.pdf');}
   else if(/의사자/.test(name)) add('의사자 보상금.pdf');
   else if(/의상자/.test(name)) add('의상자 보상금.pdf');
-  else if(/재난.*(?:지원|비용)/.test(name)) add('재난비용지원.pdf');
+  else if(/재난.*(?:지원|비용)/.test(name)){
+    const city = item.region || document.getElementById('sigunguSelect').value;
+    add(city === '성남시' ? '재난비용지원-성남시.pdf' : '재난비용지원.pdf');
+    add('재난비용지원 사고경위서.pdf');
+  }
   else if(/어린이.*수술/.test(name) && /12세이하/.test(text)) add('어린이(상해수술비)12세이하.pdf');
   else if(medicalCoverageGuideFile112(item) || /상해의료비/.test(name) ||
     /(?:들개|유기견|야생동물)(?:피해)?(?:의료비|치료비)$/.test(name) ||
