@@ -28544,12 +28544,12 @@ const DATASET = {
         },
         {
           "name": "군복무 상해수술비(남)",
-          "detail": "현대:10 / 10",
+          "detail": "롯데:10 / 10",
           "amount": "10만원"
         },
         {
           "name": "군복무 상해수술비(여)",
-          "detail": "롯데:10 / 10",
+          "detail": "현대:10 / 10",
           "amount": "10만원"
         }
       ]
@@ -36976,6 +36976,7 @@ function citizenCoverageDisplay(item){
  const lines=clean.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
  let title=lines.join(' ').replace(/\s+/g,' ').trim();
  if(/^의사상자/.test(name))title='의사상자';
+ if(/^군복무 상해수술비\([남여]\)$/.test(name))title=name;
  // CGL 괄호 안에 세부 담보 자체를 넣은 자료는 제목에서도 그 종류를 구별한다.
  if(/^(?:영문종합배상책임|영문영업배상책임)\s*\(CGL\)$/.test(title)&&conditions.length===1&&/치료비|의료비/.test(conditions[0]))title+=' '+conditions.shift();
  return {title:title||name.split(/\r?\n/)[0],conditions:conditions.join('\n')};
@@ -37705,7 +37706,7 @@ items.forEach(item => {
 
   const originalName = String(item.name || "").trim();
 
-const normalizedName = /^강력범죄피해보상금/.test(originalName)
+const normalizedName = /^(?:강력범죄피해보상금|군복무 상해수술비\([남여]\)$)/.test(originalName)
   ? citizenCoverageTitle(item).replace(/\s+/g, "")
   : originalName === "익사사망(선원포함)"
   ? "익사사망(선원포함)"
@@ -38573,19 +38574,6 @@ document.addEventListener('DOMContentLoaded', initSignaturePad);
      const label=document.createElement('h4');label.textContent=pair[1];body.appendChild(label);
      const text=document.createElement('div');text.className='coverage-text';text.textContent=cells[pair[0]].textContent.trim()||'-';body.appendChild(text);
     });
-    const coverage=row._citizenCoverage;
-    if(coverage && /재난(?:비용지원|비용|지원비)/.test(citizenCoverageTitle(coverage).replace(/\s+/g,''))){
-     const city=coverage.region || document.getElementById('infoSigungu').textContent.trim();
-     const files=[city==='성남시'?'재난비용지원-성남시.pdf':'재난비용지원.pdf','재난비용지원 사고경위서.pdf'];
-     const section=document.createElement('section');
-     const label=document.createElement('h4');label.textContent='구비서류 다운로드';section.append(label);
-     for(const file of files){
-      const line=document.createElement('p'), link=document.createElement('a');
-      link.href='./docs/'+encodeURIComponent(file);link.download=file;link.textContent=file.replace(/\.pdf$/,'');
-      line.append(link);section.append(line);
-     }
-     body.append(section);
-    }
     heading.textContent=title.textContent;content.replaceChildren(body);content.scrollTop=0;
     opener=item;previousOverflow=document.body.style.overflow;document.body.style.overflow='hidden';dialog.showModal();
    });
